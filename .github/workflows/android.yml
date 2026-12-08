@@ -9,9 +9,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /home/runner/android-sdk
-      ANDROID_SDK_ROOT: /home/runner/android-sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -24,29 +21,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK Platforms and Build Tools
         run: |
-          set -euo pipefail
-          SDK="$ANDROID_HOME"
-          mkdir -p "$SDK/licenses" "$SDK/platforms/android-37.0" "$SDK/build-tools/37.0.0" "$SDK/platform-tools"
-          printf '\n8933bad161af4178b1185d1a37fbf41ea5269c55\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' > "$SDK/licenses/android-sdk-license"
-          cp "$SDK/licenses/android-sdk-license" "$SDK/licenses/android-sdk-preview-license"
-
-          curl -sSL -o /tmp/platform.zip "https://dl.google.com/android/repository/platform-37.0_r02.zip"
-          curl -sSL -o /tmp/buildtools.zip "https://dl.google.com/android/repository/build-tools_r37_linux.zip"
-          curl -sSL -o /tmp/ptools.zip "https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip"
-
-          unzip -qo /tmp/platform.zip -d /tmp/plat
-          unzip -qo /tmp/buildtools.zip -d /tmp/bt
-          unzip -qo /tmp/ptools.zip -d /tmp/pt
-
-          cp -a /tmp/plat/android-37.0/. "$SDK/platforms/android-37.0/"
-          cp -a /tmp/bt/android-37.0/. "$SDK/build-tools/37.0.0/"
-          cp -a /tmp/pt/platform-tools/. "$SDK/platform-tools/"
-
-          test -f "$SDK/platforms/android-37.0/android.jar"
-          test -x "$SDK/build-tools/37.0.0/aapt2"
-          echo "Android SDK ready at $SDK"
+          sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
 
       - name: Clean machine-specific files
         run: |
@@ -54,7 +34,7 @@ jobs:
           chmod +x gradlew
 
       - name: Build debug APK
-        run: sh gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
