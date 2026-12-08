@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">GlassWave</string>
+    <string name="notification_channel_name">Playback</string>
+</resources>
