@@ -24,11 +24,16 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Clean machine-specific files
+        run: |
+          rm -f local.properties
+          chmod +x gradlew
+
       - name: Install SDK packages
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: sh gradlew :app:assembleDebug --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
