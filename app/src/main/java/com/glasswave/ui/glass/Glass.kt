@@ -25,14 +25,8 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 
-/**
- * One place where the rendering budget is applied. FULL uses blur + refraction lens,
- * REDUCED keeps a soft blur without shader refraction, OFF falls back to a translucent
- * gradient (no backdrop sampling at all) for the oldest/lowest-end devices.
- */
 @Composable
 fun Modifier.liquidGlass(
     backdrop: Backdrop,
@@ -45,7 +39,7 @@ fun Modifier.liquidGlass(
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.04f))
+                    listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.04f))
                 )
             )
             .background(Color(0xFF12141C).copy(alpha = 0.72f))
@@ -56,14 +50,24 @@ fun Modifier.liquidGlass(
         shape = { shape },
         effects = {
             vibrancy()
-            blur(radius.toPx())
+            // Keep blur very light in FULL mode so edge lens refraction stays crisp and watery
+            blur(if (quality == GlassQuality.FULL) 3.dp.toPx() else 12.dp.toPx())
             if (quality == GlassQuality.FULL) {
-                lens(radius.toPx() / 2f, radius.toPx())
+                val lensHeight = (radius * 0.75f).coerceIn(10.dp, 20.dp).toPx()
+                val lensAmount = (radius * 1.6f).coerceIn(22.dp, 44.dp).toPx()
+                lens(
+                    refractionHeight = lensHeight,
+                    refractionAmount = lensAmount,
+                    depthEffect = true,
+                    chromaticAberration = true
+                )
             }
         },
         highlight = { Highlight.Default },
-        shadow = { Shadow(radius = 18.dp, color = Color.Black.copy(alpha = 0.35f)) },
-        innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.25f) }
+        shadow = { Shadow(radius = 16.dp, color = Color.Black.copy(alpha = 0.28f)) },
+        onDrawSurface = {
+            drawRect(Color.White.copy(alpha = 0.06f))
+        }
     )
 }
 
@@ -79,10 +83,11 @@ fun GlassCard(
 ) {
     Box(
         modifier
+            .liquidGlass(backdrop, quality, shape)
+            .clip(shape)
             .then(
                 if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
             )
-            .liquidGlass(backdrop, quality, shape)
             .padding(contentPadding),
         content = content
     )
@@ -102,7 +107,8 @@ fun LiquidButton(
     Box(
         modifier
             .size(size)
-            .liquidGlass(backdrop, quality, shape, radius = 10.dp)
+            .liquidGlass(backdrop, quality, shape, radius = 14.dp)
+            .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(4.dp),
         contentAlignment = Alignment.Center,
@@ -121,7 +127,7 @@ fun TransportPill(
         modifier
             .height(64.dp)
             .fillMaxWidth()
-            .liquidGlass(backdrop, quality, RoundedCornerShape(percent = 50), radius = 14.dp)
+            .liquidGlass(backdrop, quality, RoundedCornerShape(percent = 50), radius = 18.dp)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
         content = content
