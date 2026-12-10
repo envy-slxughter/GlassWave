@@ -21,7 +21,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
@@ -71,31 +70,14 @@ fun NowPlayingScreen(
         val artSize = minOf(280.dp, maxHeight * 0.36f, maxWidth * 0.82f)
         val loupeSize = artSize * 0.44f
 
-        // Album art backdrop: blurred, darkened copy of the current cover.
-        Artwork(
-            uri = state.artworkUri,
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(48.dp),
-            contentScale = ContentScale.Crop,
-            // Blurred and enlarged, so a small decode is invisible here.
-            maxPx = 320
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF07080D).copy(alpha = 0.55f), Color(0xFF07080D).copy(alpha = 0.92f))
-                    )
-                )
-        )
+        // No background of its own: the app-level backdrop already shows this cover,
+        // blurred and scrimmed. Drawing it again here meant a second full-screen blur
+        // every time the player screen opened.
 
         Column(
             Modifier
                 .fillMaxSize()
-                // Extra bottom room so the floating tab bar never covers the transport row.
-                .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 104.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(

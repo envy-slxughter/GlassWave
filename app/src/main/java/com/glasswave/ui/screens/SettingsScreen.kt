@@ -43,8 +43,7 @@ fun SettingsScreen(
         modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            // Bottom inset keeps the last card clear of the floating tab bar.
-            .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 110.dp),
+.padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

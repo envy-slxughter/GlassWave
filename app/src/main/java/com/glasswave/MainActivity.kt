@@ -44,7 +44,12 @@ import com.glasswave.ui.screens.LibraryScreen
 import com.glasswave.ui.screens.MiniPlayer
 import com.glasswave.ui.screens.NowPlayingScreen
 import com.glasswave.ui.screens.SettingsScreen
-import com.glasswave.ui.glass.GlassTabBar
+import androidx.compose.runtime.State
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.blur
+import com.glasswave.playback.NowPlayingState
+import com.glasswave.ui.glass.Artwork
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.glasswave.ui.theme.GlassWaveTheme
 import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.AccentDeep
@@ -63,9 +68,6 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Destination { Library, NowPlaying, Settings }
-
-/** Tab order matches [Destination.ordinal]: Library, Now Playing, Settings. */
-private val TAB_LABELS = listOf("Library", "Now Playing", "Settings")
 
 @Composable
 private fun GlassWaveRoot() {
@@ -101,57 +103,10 @@ private fun GlassWaveRoot() {
 
     Box(Modifier.fillMaxSize().background(Ink)) {
         // Everything drawn into this layer is what the glass surfaces sample.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .layerBackdrop(backdrop)
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF1D3A5F), Color(0xFF0B1120), Ink),
-                            radius = 1400f
-                        )
-                    )
-            )
-            // Soft colour blobs. Glass needs structure behind it to refract: on a flat
-            // gradient the lens edge is invisible, over these it bends visibly.
-            Box(
-                Modifier
-                    .offset(x = (-90).dp, y = 60.dp)
-                    .size(380.dp)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(Accent.copy(alpha = 0.45f), Color.Transparent)
-                        ),
-                        CircleShape
-                    )
-            )
-            Box(
-                Modifier
-                    .offset(x = 150.dp, y = 380.dp)
-                    .size(460.dp)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(AccentDeep.copy(alpha = 0.35f), Color.Transparent)
-                        ),
-                        CircleShape
-                    )
-            )
-            Box(
-                Modifier
-                    .offset(x = 30.dp, y = 240.dp)
-                    .size(260.dp)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)
-                        ),
-                        CircleShape
-                    )
-            )
-        }
+        AppBackground(
+            nowPlaying = nowPlaying,
+            backdrop = backdrop
+        )
 
         when (destination) {
             Destination.Library -> LibraryScreen(
@@ -209,22 +164,9 @@ private fun GlassWaveRoot() {
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 22.dp)
             )
         }
-
-        // Floating tab bar on every screen. The selection pill is glass you can drag.
-        GlassTabBar(
-            tabs = TAB_LABELS,
-            selected = destination.ordinal,
-            onSelect = { destination = Destination.entries[it] },
-            backdrop = backdrop,
-            quality = quality,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 18.dp)
-        )
 
         if (showEq) {
             Box(
@@ -255,6 +197,88 @@ private fun GlassWaveRoot() {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+}
+
+/**
+ * The app's backdrop, and the reason the glass looks like glass.
+ *
+ * Glass needs colour and structure behind it. Over a near-black gradient the refraction is
+ * almost invisible, so when a track is playing its cover is used - blurred and scrimmed -
+ * exactly like the reference player. Reading the player state *inside* this composable keeps
+ * the twice-a-second position updates from re-composing the library list.
+ */
+@Composable
+private fun AppBackground(
+    nowPlaying: State<NowPlayingState>,
+    backdrop: LayerBackdrop
+) {
+    val artworkUri = nowPlaying.value.artworkUri
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .layerBackdrop(backdrop)
+    ) {
+        // Static base, always present.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF1D3A5F), Color(0xFF0B1120), Ink),
+                        radius = 1400f
+                    )
+                )
+        )
+
+        if (artworkUri != null) {
+            Artwork(
+                uri = artworkUri,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(64.dp),
+                contentScale = ContentScale.Crop,
+                maxPx = 320
+            )
+            // Scrims keep text readable over a bright cover.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Ink.copy(alpha = 0.74f),
+                                Ink.copy(alpha = 0.88f)
+                            )
+                        )
+                    )
+            )
+        }
+
+        // Soft colour blobs: extra structure for the lens edges to bend.
+        Box(
+            Modifier
+                .offset(x = (-90).dp, y = 60.dp)
+                .size(380.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(Accent.copy(alpha = if (artworkUri == null) 0.45f else 0.20f), Color.Transparent)
+                    ),
+                    CircleShape
+                )
+        )
+        Box(
+            Modifier
+                .offset(x = 150.dp, y = 380.dp)
+                .size(460.dp)
+                .background(
+                    Brush.radialGradient(
+                        listOf(AccentDeep.copy(alpha = if (artworkUri == null) 0.35f else 0.18f), Color.Transparent)
+                    ),
+                    CircleShape
+                )
+        )
     }
 }
 

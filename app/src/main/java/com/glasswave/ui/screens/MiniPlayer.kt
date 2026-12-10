@@ -1,5 +1,13 @@
 package com.glasswave.ui.screens
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +31,6 @@ import com.glasswave.data.GlassQuality
 import com.glasswave.playback.NowPlayingState
 import com.glasswave.ui.glass.Artwork
 import com.glasswave.ui.glass.GlyphType
-import com.glasswave.ui.glass.LiquidSlider
 import com.glasswave.ui.glass.TransportGlyph
 import com.glasswave.ui.glass.liquidGlass
 import com.glasswave.ui.theme.Mist
@@ -86,12 +93,50 @@ fun MiniPlayer(
                 TransportGlyph(GlyphType.Next, MistDim, size = 24)
             }
         }
-        Spacer(Modifier.height(6.dp))
-        LiquidSlider(
-            value = state.progress,
-            onValueChange = onSeek,
-            backdrop = backdrop,
-            quality = quality
+        Spacer(Modifier.height(8.dp))
+        // Thin progress line instead of a full slider: matches the reference player and
+        // avoids a second glass shader inside this pane. Drag the line to seek.
+        MiniProgress(
+            progress = state.progress,
+            onSeek = onSeek
+        )
+    }
+}
+
+/** Hairline scrubber: 3dp track, accent fill, no extra glass layers. */
+@Composable
+private fun MiniProgress(progress: Float, onSeek: (Float) -> Unit) {
+    val fraction = progress.coerceIn(0f, 1f)
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(14.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.18f))
+        )
+        Box(
+            Modifier
+                .fillMaxWidth(fraction)
+                .height(3.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.85f))
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(widthPx) {
+                    detectTapGestures { offset ->
+                        if (widthPx > 0f) onSeek((offset.x / widthPx).coerceIn(0f, 1f))
+                    }
+                }
         )
     }
 }

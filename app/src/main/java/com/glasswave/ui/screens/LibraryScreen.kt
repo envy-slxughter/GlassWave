@@ -41,6 +41,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,30 +104,57 @@ fun LibraryScreen(
 ) {
     val visible = state.visibleTracks
     var addTarget by remember { mutableStateOf<Track?>(null) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+
+    // Entrance animation only plays for the first screenful. When the user flings the list,
+    // items must appear instantly — fading them in made fast scrolling feel like waiting.
+    val listState = rememberLazyListState()
+    var allowEntrance by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collect { if (it > 0) allowEntrance = false }
+    }
     var section by rememberSaveable { mutableStateOf(LibrarySection.Songs) }
     var openArtists by remember { mutableStateOf(emptySet<String>()) }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 190.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 132.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         item(key = "header", contentType = "header") {
             LibraryHeader(
                 songCount = state.tracks.size,
                 artistCount = state.artists.size,
+                searching = searching,
+                onToggleSearch = {
+                    searching = !searching
+                    if (!searching) onQueryChange("")
+                },
                 onOpenSettings = onOpenSettings
             )
-        }
-
-        item(key = "search", contentType = "search") {
-            Spacer(Modifier.height(10.dp))
-            SearchField(
-                query = state.query,
-                onQueryChange = onQueryChange,
-                backdrop = backdrop,
-                quality = quality
-            )
+            AnimatedVisibility(
+                visible = searching,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
+                    expandFrom = Alignment.Top
+                ) + fadeIn(animationSpec = tween(160)),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.95f, stiffness = 600f),
+                    shrinkTowards = Alignment.Top
+                ) + fadeOut(animationSpec = tween(110))
+            ) {
+                Column {
+                    Spacer(Modifier.height(12.dp))
+                    SearchField(
+                        query = state.query,
+                        onQueryChange = onQueryChange,
+                        backdrop = backdrop,
+                        quality = quality
+                    )
+                }
+            }
         }
 
         item(key = "tabs", contentType = "tabs") {
@@ -176,6 +206,7 @@ fun LibraryScreen(
                         SongRow(
                             track = track,
                             index = index,
+                            animateEntrance = allowEntrance,
                             onClick = { onPlay(visible, index) },
                             onLongClick = { addTarget = track }
                         )
@@ -194,6 +225,7 @@ fun LibraryScreen(
                         ArtistBlock(
                             artist = artist,
                             index = index,
+                            animateEntrance = allowEntrance,
                             expanded = artist.name in openArtists,
                             onToggle = {
                                 openArtists = if (artist.name in openArtists) {
@@ -225,6 +257,7 @@ fun LibraryScreen(
                                 AlbumTile(
                                     album = album,
                                     index = rowIndex * 2 + column,
+                                    animateEntrance = allowEntrance,
                                     modifier = Modifier.weight(1f),
                                     onClick = { onPlay(album.tracks, 0) }
                                 )
@@ -249,6 +282,7 @@ fun LibraryScreen(
                         PlaylistBlock(
                             item = item,
                             index = index,
+                            animateEntrance = allowEntrance,
                             onPlay = onPlay,
                             onDelete = { onDeletePlaylist(item.playlist.id) }
                         )
@@ -276,9 +310,11 @@ fun LibraryScreen(
 private fun LibraryHeader(
     songCount: Int,
     artistCount: Int,
+    searching: Boolean,
+    onToggleSearch: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    Row(verticalAlignment = Alignment.Bottom) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
                 "Library",
@@ -292,22 +328,41 @@ private fun LibraryHeader(
                 color = MistDim
             )
         }
-        val source = remember { MutableInteractionSource() }
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.09f))
-                .pressScale(source, 0.9f)
-                .clickable(
-                    interactionSource = source,
-                    indication = null,
-                    onClick = onOpenSettings
-                ),
-            contentAlignment = Alignment.Center
+        IconCircle(
+            background = if (searching) {
+                Accent.copy(alpha = 0.16f)
+            } else {
+                Color.White.copy(alpha = 0.09f)
+            },
+            onClick = onToggleSearch
         ) {
+            SearchGlyph(if (searching) Accent else MistDim)
+        }
+        Spacer(Modifier.width(8.dp))
+        IconCircle(onClick = onOpenSettings) {
             SettingsGlyph(tint = MistDim)
         }
+    }
+}
+
+/** Circular icon button with the same press dip as list rows. */
+@Composable
+private fun IconCircle(
+    onClick: () -> Unit,
+    background: Color = Color.White.copy(alpha = 0.09f),
+    content: @Composable () -> Unit
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(background)
+            .pressScale(source, 0.9f)
+            .clickable(interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
     }
 }
 
@@ -447,6 +502,7 @@ private fun SongRow(
 private fun ArtistBlock(
     artist: ArtistGroup,
     index: Int,
+    animateEntrance: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit
@@ -457,7 +513,7 @@ private fun ArtistBlock(
     Column(
         Modifier
             .fillMaxWidth()
-            .entrance(index, enabled = true, travel = 18f)
+            .entrance(index, enabled = animateEntrance, travel = 18f)
     ) {
         Row(
             Modifier
@@ -527,13 +583,14 @@ private fun ArtistBlock(
 private fun AlbumTile(
     album: AlbumGroup,
     index: Int,
+    animateEntrance: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
     Column(
         modifier
-            .entrance(index, enabled = true, travel = 22f)
+            .entrance(index, enabled = animateEntrance, travel = 22f)
             .clip(RoundedCornerShape(16.dp))
             .pressScale(source, 0.955f)
             .clickable(interactionSource = source, indication = null, onClick = onClick)
@@ -696,6 +753,7 @@ private fun NewPlaylistRow(onCreate: (String) -> Unit) {
 private fun PlaylistBlock(
     item: ResolvedPlaylist,
     index: Int,
+    animateEntrance: Boolean,
     onPlay: (List<Track>, Int) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -707,7 +765,7 @@ private fun PlaylistBlock(
     Column(
         Modifier
             .fillMaxWidth()
-            .entrance(index, enabled = true, travel = 18f)
+            .entrance(index, enabled = animateEntrance, travel = 18f)
     ) {
         Row(
             Modifier

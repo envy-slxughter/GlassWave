@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
+import android.util.Size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -77,20 +79,25 @@ private suspend fun loadArtwork(context: Context, uri: Uri, maxPx: Int): Bitmap?
         runCatching {
             val resolver = context.contentResolver
 
-            // Pass 1: read the dimensions only, so we know how much to subsample.
+            // Fast path (Android 10+): the media provider decodes and downsamples for us,
+            // which is much cheaper than reading the whole file and scaling it here.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val thumb = resolver.loadThumbnail(uri, Size(maxPx, maxPx), null)
+                ArtworkCache.put(key, thumb)
+                return@runCatching thumb
+            }
+
+            // Fallback: read the dimensions, then decode at a reduced sample size.
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
 
-            // Pass 2: decode at the reduced size.
             val options = BitmapFactory.Options().apply {
                 inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxPx)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val bitmap = resolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, options)
             }
-
             bitmap?.also { ArtworkCache.put(key, it) }
         }.getOrNull()
     }

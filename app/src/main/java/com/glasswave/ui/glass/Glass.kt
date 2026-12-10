@@ -33,24 +33,19 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 
 /**
- * The real optical stack for a Liquid Glass surface.
+ * The optical stack for a Liquid Glass surface.
  *
- * A frosted rectangle is just blur. Glass reads as *glass* because of six things, all
- * applied here in one place:
+ * Six layers, in the order a real pane of glass builds them:
  *
- *  1. **Refraction** - the lens shader bends the content behind the rim. On FULL quality it
- *     also splits colour (chromatic aberration), fringing the edge like real glass.
- *  2. **Deformation** - while pressed or dragged the sampled backdrop is scaled and offset,
- *     so the image inside visibly smears and springs back instead of sitting still.
- *  3. **Specular rim** - the `Highlight` is a directional sweep that brightens with pressure.
- *  4. **Edge thickness** - an `InnerShadow` darkens just inside the outline, giving depth.
- *  5. **Body tint** - a faint vertical wash so the pane has substance rather than being a
- *     hole punched in the background.
- *  6. **Sheen** - a soft diagonal band of light drawn on the surface, sliding with the drag
- *     vector so the glass catches light as it moves.
- *
- * [interaction] is optional: pass the same state to [glassGesture] and the pane becomes
- * touch-reactive. Without it the glass is still refracting, just static.
+ *  1. **Frost** - a generous blur. A thin blur just looks like a dirty window.
+ *  2. **Refraction** - the lens bends the content behind the rim, and on FULL quality
+ *     splits colour at the edge (chromatic aberration), which is the detail that reads
+ *     as "glass" rather than "translucent rectangle".
+ *  3. **Deformation** - pressed or dragged panes scale and smear the sampled content.
+ *  4. **Body tint** - a cool, very faint wash so the pane has substance.
+ *  5. **Light** - a moving sheen plus a static top-left gleam, offset by the drag vector.
+ *  6. **Edge** - an inner shadow for thickness and a rim stroke that is bright at the top
+ *     and fades toward the bottom, because light comes from above.
  */
 @Composable
 fun Modifier.liquidGlass(
@@ -61,19 +56,19 @@ fun Modifier.liquidGlass(
     interaction: GlassInteractionState? = null,
     reflective: Boolean = true
 ): Modifier {
-    // Degraded path: no backdrop sampling at all. Still a translucent pane, just cheap.
+    // Degraded path: no backdrop sampling at all. Still translucent, just cheap.
     if (quality == GlassQuality.OFF) {
         return this
             .clip(shape)
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.13f),
-                        Color.White.copy(alpha = 0.05f)
+                        Color.White.copy(alpha = 0.15f),
+                        Color.White.copy(alpha = 0.06f)
                     )
                 )
             )
-            .background(Color(0xFF12141C).copy(alpha = 0.82f))
+            .background(Color(0xFF12141C).copy(alpha = 0.86f))
     }
 
     val press: Float = interaction?.pressProgress ?: 0f
@@ -82,10 +77,12 @@ fun Modifier.liquidGlass(
     val scale: Float = interaction?.scaleFactor ?: 1f
     val full = quality == GlassQuality.FULL
 
-    // Refraction scales with pressure, like a lens being pushed into the surface.
-    val refractionHeight = radius * (1.05f + 0.45f * press + 0.30f * dragMag)
-    val refractionAmount = radius * (1.55f + 0.75f * press + 0.55f * dragMag)
-    val blurRadius = radius * 0.42f * (1f - 0.20f * press)
+    // Frost. Deliberately generous: this is what makes it read as glass.
+    val blurRadius = radius * (0.85f - 0.15f * press)
+
+    // Refraction strengthens with pressure, like a lens pushed into the surface.
+    val refractionHeight = radius * (0.75f + 0.35f * press + 0.25f * dragMag)
+    val refractionAmount = radius * (1.15f + 0.55f * press + 0.45f * dragMag)
 
     return this.drawBackdrop(
         backdrop = backdrop,
@@ -104,82 +101,107 @@ fun Modifier.liquidGlass(
                 lens(refractionHeight.toPx() * 0.7f, refractionAmount.toPx() * 0.7f)
             }
         },
-        // Deforms the sampled backdrop *and* the pane itself, which is what sells the material.
         layerBlock = {
-            val stretch = 1f + 0.08f * dragMag + 0.03f * press
-            val squash = 1f - 0.05f * dragMag - 0.015f * press
+            val stretch = 1f + 0.07f * dragMag + 0.025f * press
+            val squash = 1f - 0.05f * dragMag - 0.012f * press
             scaleX = scale * stretch
             scaleY = scale * squash
-            translationX = drag.x * 0.22f
-            translationY = drag.y * 0.22f
+            translationX = drag.x * 0.2f
+            translationY = drag.y * 0.2f
         },
         highlight = {
             if (!reflective) {
                 null
             } else {
                 Highlight.Default.copy(
-                    width = (0.6f + 0.5f * press).dp,
-                    alpha = (0.55f + 0.45f * press).coerceIn(0f, 1f),
+                    width = (0.8f + 0.6f * press).dp,
+                    alpha = (0.7f + 0.3f * press).coerceIn(0f, 1f),
                     style = HighlightStyle.Default(
-                        color = Color.White.copy(alpha = (0.55f + 0.25f * press).coerceIn(0f, 1f)),
-                        // Sweep the rim light toward the drag direction.
-                        angle = 45f + drag.x / 14f,
-                        falloff = 0.9f
+                        color = Color.White.copy(alpha = (0.7f + 0.3f * press).coerceIn(0f, 1f)),
+                        // The sweep leans toward wherever the finger pulls the glass.
+                        angle = 52f + drag.x / 18f,
+                        falloff = 0.8f
                     )
                 )
             }
         },
         innerShadow = {
             InnerShadow(
-                radius = 7.dp,
-                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 2.5.dp),
-                color = Color.Black.copy(alpha = 0.40f),
-                alpha = 0.9f
+                radius = 6.dp,
+                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 3.dp),
+                color = Color.Black.copy(alpha = 0.34f),
+                alpha = 0.85f
             )
         },
         shadow = {
+            // Sits under the pane and grows while it is lifted by a finger.
             Shadow(
-                radius = 18.dp + 7.dp * dragMag,
-                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 7.dp + 5.dp * dragMag),
-                color = Color.Black.copy(alpha = 0.42f)
+                radius = 22.dp + 8.dp * dragMag,
+                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 9.dp + 6.dp * dragMag),
+                color = Color.Black.copy(alpha = 0.45f)
             )
         },
         onDrawSurface = {
-            // Body tint: glass has substance, not just a blurred window.
+            // Body: tiny neutral wash, slightly cooler at the bottom.
             drawOutline(
                 outline = shape.createOutline(size, layoutDirection, this),
                 brush = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.10f + 0.06f * press),
-                        Color.White.copy(alpha = 0.015f),
-                        Color.Black.copy(alpha = 0.06f)
+                        Color.White.copy(alpha = 0.075f + 0.05f * press),
+                        Color.White.copy(alpha = 0.02f),
+                        Color(0xFF9FC4FF).copy(alpha = 0.05f)
                     )
                 )
             )
             if (reflective) {
-                // Sheen: a soft diagonal band of light that slides with the finger.
-                val travel = (drag.x + drag.y * 0.5f).coerceIn(-size.width, size.width)
+                // Static gleam in the top-left, like a pane catching a window.
                 drawOutline(
                     outline = shape.createOutline(size, layoutDirection, this),
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.20f + 0.12f * press),
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.06f)
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.03f),
+                            Color.Transparent
                         ),
-                        start = Offset(travel * 0.5f - size.width * 0.3f, 0f),
-                        end = Offset(size.width * 1.3f + travel * 0.5f, size.height)
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width * 0.55f, size.height * 0.7f)
+                    )
+                )
+
+                // Moving sheen: a soft band that slides with the finger.
+                val travel = (drag.x + drag.y * 0.45f).coerceIn(-size.width, size.width)
+                drawOutline(
+                    outline = shape.createOutline(size, layoutDirection, this),
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.16f + 0.10f * press),
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.04f)
+                        ),
+                        start = Offset(travel * 0.6f - size.width * 0.35f, 0f),
+                        end = Offset(size.width * 1.15f + travel * 0.6f, size.height)
                     )
                 )
             }
         },
         onDrawFront = {
-            // Hairline rim so the pane keeps a physical edge even on flat backdrops.
             if (reflective) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                // Thickness: a darker hairline just inside the edge.
                 drawOutline(
-                    outline = shape.createOutline(size, layoutDirection, this),
-                    color = Color.White.copy(alpha = (0.14f + 0.22f * press).coerceIn(0f, 1f)),
-                    style = Stroke(width = 1.5f)
+                    outline = outline,
+                    color = Color.Black.copy(alpha = 0.18f),
+                    style = Stroke(width = 3.2f)
+                )
+                // Rim: bright where the light lands, fading out lower down.
+                drawOutline(
+                    outline = outline,
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = (0.55f + 0.25f * press).coerceIn(0f, 1f)),
+                        0.45f to Color.White.copy(alpha = 0.14f),
+                        1f to Color.White.copy(alpha = 0.28f)
+                    ),
+                    style = Stroke(width = 1.6f)
                 )
             }
         }

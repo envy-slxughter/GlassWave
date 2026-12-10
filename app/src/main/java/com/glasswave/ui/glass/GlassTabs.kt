@@ -75,7 +75,7 @@ fun GlassTabBar(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(56.dp)
             .liquidGlass(
                 backdrop,
                 quality,
@@ -84,10 +84,9 @@ fun GlassTabBar(
             )
     ) {
         val tabWidth = with(density) { maxWidth.toPx() / tabs.size }
-        val inset = with(density) { 4.dp.toPx() }
+        val inset = with(density) { 5.dp.toPx() }
         val pillWidth = tabWidth - inset * 2f
         val maxLeft = (tabs.size - 1) * tabWidth
-        val pillHeight = with(density) { 52.dp }
 
         val safeSelected = selected.coerceIn(0, tabs.lastIndex)
         val pillX = remember(tabWidth) { Animatable(safeSelected * tabWidth) }
@@ -175,13 +174,14 @@ fun GlassTabBar(
                 }
         )
 
-        // The draggable glass pill, under the labels.
+        // The draggable glass pill, under the labels. Aligned to the centre of the bar so
+        // the labels and the pill share a baseline instead of the pill sitting high.
         Box(
             Modifier
+                .align(Alignment.CenterStart)
                 .offset { IntOffset((pillX.value + inset).roundToInt(), 0) }
                 .width(with(density) { pillWidth.toDp() })
-                .height(pillHeight)
-                .padding(vertical = 4.dp)
+                .height(46.dp)
                 .liquidGlass(
                     backdrop,
                     quality,
@@ -198,8 +198,8 @@ fun GlassTabBar(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Accent.copy(alpha = 0.30f),
-                                Accent.copy(alpha = 0.10f)
+                                Accent.copy(alpha = 0.26f),
+                                Accent.copy(alpha = 0.09f)
                             )
                         )
                     )
