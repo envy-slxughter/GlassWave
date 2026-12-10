@@ -233,23 +233,26 @@ private fun AppBackground(
         )
 
         if (artworkUri != null) {
+            // Only lightly blurred on purpose. The glass panes add their own 24dp frost,
+            // and if the backdrop under them is already mush the refraction has no edges to
+            // bend - which is what made the glass look flat.
             Artwork(
                 uri = artworkUri,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(64.dp),
+                    .blur(22.dp),
                 contentScale = ContentScale.Crop,
                 maxPx = 320
             )
-            // Scrims keep text readable over a bright cover.
+            // Scrims keep text readable over a bright cover without killing the colour.
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Ink.copy(alpha = 0.74f),
-                                Ink.copy(alpha = 0.88f)
+                                Ink.copy(alpha = 0.58f),
+                                Ink.copy(alpha = 0.80f)
                             )
                         )
                     )

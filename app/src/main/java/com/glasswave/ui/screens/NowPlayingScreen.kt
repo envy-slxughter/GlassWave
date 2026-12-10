@@ -1,5 +1,10 @@
 package com.glasswave.ui.screens
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.input.pointer.pointerInput
+import com.glasswave.ui.glass.ChevronGlyph
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,13 +26,10 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -35,18 +37,14 @@ import androidx.media3.common.Player
 import com.glasswave.data.GlassQuality
 import com.glasswave.playback.NowPlayingState
 import com.glasswave.ui.glass.Artwork
-import com.glasswave.ui.glass.GlassLoupe
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.glass.LiquidSlider
 import com.glasswave.ui.glass.TransportGlyph
-import com.glasswave.ui.glass.liquidGlass
 import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.Mist
 import com.glasswave.ui.theme.MistDim
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 @Composable
 fun NowPlayingScreen(
@@ -68,7 +66,6 @@ fun NowPlayingScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         // Cover shrinks on short screens so the transport row and tab bar always fit.
         val artSize = minOf(280.dp, maxHeight * 0.36f, maxWidth * 0.82f)
-        val loupeSize = artSize * 0.44f
 
         // No background of its own: the app-level backdrop already shows this cover,
         // blurred and scrimmed. Drawing it again here meant a second full-screen blur
@@ -80,72 +77,74 @@ fun NowPlayingScreen(
                 .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Drag this header down to dismiss the player, or tap the chevron. No
+            // "Library" button: going back should not need a labelled button.
             Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                Modifier
+                    .fillMaxWidth()
+                    .pointerInput(onCollapse) {
+                        var accumulated = 0f
+                        detectVerticalDragGestures(
+                            onDragEnd = {},
+                            onVerticalDrag = { change, dragAmount ->
+                                accumulated += dragAmount
+                                if (accumulated > 70.dp.toPx()) {
+                                    accumulated = 0f
+                                    onCollapse()
+                                }
+                                change.consume()
+                            }
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(50))
+                        .size(40.dp)
+                        .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.08f))
-                        .clickable(onClick = onCollapse)
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                        .clickable(onClick = onCollapse),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Library", color = Mist, style = MaterialTheme.typography.labelSmall)
+                    ChevronGlyph(tint = Mist, down = true)
                 }
-                Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall, color = MistDim)
+
+                // Grab handle, centred in the remaining space.
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.28f))
+                    )
+                }
+
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
                         .background(Color.White.copy(alpha = 0.08f))
                         .clickable(onClick = onOpenEq)
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Text("EQ", color = Accent, style = MaterialTheme.typography.labelSmall)
                 }
             }
 
+            Spacer(Modifier.height(10.dp))
+
             Spacer(Modifier.weight(0.6f))
 
-            // The cover is recorded into its own backdrop layer so the loupe can sample the
-            // artwork itself rather than the page background.
-            val artLayer = rememberLayerBackdrop()
-            val density = LocalDensity.current
-            val artPx = with(density) { artSize.toPx() }
-            Box(
-                Modifier
+            // Plain cover. The draggable lens that used to sit here read as a random circle
+            // stuck on the artwork, so it is gone; dragging glass lives in the library tabs.
+            Artwork(
+                uri = state.artworkUri,
+                modifier = Modifier
                     .size(artSize)
-                    .clip(RoundedCornerShape(32.dp))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(artLayer)
-                ) {
-                    Artwork(
-                        uri = state.artworkUri,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        maxPx = 900
-                    )
-                }
-                GlassLoupe(
-                    backdrop = artLayer,
-                    quality = quality,
-                    size = loupeSize,
-                    home = Offset(artPx * 0.16f, artPx * 0.16f),
-                    bounds = Size(artPx, artPx)
-                ) {
-                    // Small handle dot so the lens reads as something you can grab.
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(Color.White.copy(alpha = 0.65f))
-                    )
-                }
-            }
+                    .clip(RoundedCornerShape(28.dp)),
+                contentScale = ContentScale.Crop,
+                maxPx = 900
+            )
 
             Spacer(Modifier.weight(0.4f))
 
@@ -184,11 +183,10 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(18.dp))
 
+            // Transport controls: plain, evenly spaced, no glass container. Cramming five
+            // controls into one pill made them feel squeezed together.
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .liquidGlass(backdrop, quality, RoundedCornerShape(50), radius = 16.dp)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
@@ -197,34 +195,36 @@ fun NowPlayingScreen(
                     color = if (state.shuffle) Accent else MistDim,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier
+                        .clip(RoundedCornerShape(50))
                         .clickable(onClick = onToggleShuffle)
-                        .padding(8.dp)
+                        .padding(10.dp)
                 )
-                LiquidButton(backdrop, quality, size = 48.dp, onClick = onPrevious) {
+                LiquidButton(backdrop, quality, size = 52.dp, onClick = onPrevious) {
                     TransportGlyph(GlyphType.Previous, Mist)
                 }
-                LiquidButton(backdrop, quality, size = 72.dp, onClick = onTogglePlay) {
+                LiquidButton(backdrop, quality, size = 78.dp, onClick = onTogglePlay) {
                     TransportGlyph(
                         if (state.isPlaying) GlyphType.Pause else GlyphType.Play,
                         Mist,
-                        size = 30
+                        size = 32
                     )
                 }
-                LiquidButton(backdrop, quality, size = 48.dp, onClick = onNext) {
+                LiquidButton(backdrop, quality, size = 52.dp, onClick = onNext) {
                     TransportGlyph(GlyphType.Next, Mist)
                 }
                 Text(
                     when (state.repeatMode) {
                         Player.REPEAT_MODE_ONE -> "Repeat 1"
                         Player.REPEAT_MODE_ALL -> "Repeat all"
-                        else -> "Repeat off"
+                        else -> "Repeat"
                     },
                     color = if (state.repeatMode != Player.REPEAT_MODE_OFF) Accent else MistDim,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
+                        .clip(RoundedCornerShape(50))
                         .clickable(onClick = onCycleRepeat)
-                        .padding(8.dp)
+                        .padding(10.dp)
                 )
             }
         }

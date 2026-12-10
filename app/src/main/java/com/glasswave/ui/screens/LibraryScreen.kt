@@ -330,17 +330,17 @@ private fun LibraryHeader(
         }
         IconCircle(
             background = if (searching) {
-                Accent.copy(alpha = 0.16f)
+                Accent.copy(alpha = 0.20f)
             } else {
-                Color.White.copy(alpha = 0.09f)
+                Color.White.copy(alpha = 0.10f)
             },
             onClick = onToggleSearch
         ) {
-            SearchGlyph(if (searching) Accent else MistDim)
+            SearchGlyph(if (searching) Accent else Mist, size = 20)
         }
         Spacer(Modifier.width(8.dp))
         IconCircle(onClick = onOpenSettings) {
-            SettingsGlyph(tint = MistDim)
+            SettingsGlyph(tint = Mist)
         }
     }
 }
@@ -369,7 +369,7 @@ private fun IconCircle(
 /** Minimal gear-ish indicator: two stacked sliders read as "settings" at this size. */
 @Composable
 private fun SettingsGlyph(tint: Color, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Canvas(modifier.size(16.dp)) {
+    androidx.compose.foundation.Canvas(modifier.size(18.dp)) {
         val w = size.width
         val h = size.height
         val stroke = w * 0.11f
@@ -819,14 +819,23 @@ private fun PlaylistBlock(
             ) + fadeOut(animationSpec = tween(120))
         ) {
             Column(Modifier.padding(start = 14.dp)) {
-                item.tracks.forEachIndexed { trackIndex, track ->
-                    SongRow(
-                        track = track,
-                        index = 0,
-                        animateEntrance = false,
-                        compact = true,
-                        onClick = { onPlay(item.tracks, trackIndex) }
+                if (item.tracks.isEmpty()) {
+                    Text(
+                        "No songs yet. Long-press a song to add it here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MistDim,
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
                     )
+                } else {
+                    item.tracks.forEachIndexed { trackIndex, track ->
+                        SongRow(
+                            track = track,
+                            index = 0,
+                            animateEntrance = false,
+                            compact = true,
+                            onClick = { onPlay(item.tracks, trackIndex) }
+                        )
+                    }
                 }
             }
         }
