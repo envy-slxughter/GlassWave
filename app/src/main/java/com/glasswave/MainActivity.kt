@@ -9,8 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -23,10 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -37,14 +37,17 @@ import com.glasswave.data.GlassSettings
 import com.glasswave.playback.AudioEffects
 import com.glasswave.playback.PlaybackActions
 import com.glasswave.playback.PlaybackConnection
-import com.glasswave.playback.rememberNowPlaying
+import com.glasswave.playback.rememberNowPlayingState
 import com.glasswave.ui.LibraryViewModel
 import com.glasswave.ui.screens.EqSheet
 import com.glasswave.ui.screens.LibraryScreen
 import com.glasswave.ui.screens.MiniPlayer
 import com.glasswave.ui.screens.NowPlayingScreen
 import com.glasswave.ui.screens.SettingsScreen
+import com.glasswave.ui.glass.GlassTabBar
 import com.glasswave.ui.theme.GlassWaveTheme
+import com.glasswave.ui.theme.Accent
+import com.glasswave.ui.theme.AccentDeep
 import com.glasswave.ui.theme.Ink
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -61,13 +64,16 @@ class MainActivity : ComponentActivity() {
 
 private enum class Destination { Library, NowPlaying, Settings }
 
+/** Tab order matches [Destination.ordinal]: Library, Now Playing, Settings. */
+private val TAB_LABELS = listOf("Library", "Now Playing", "Settings")
+
 @Composable
 private fun GlassWaveRoot() {
     val context = LocalContext.current
     val library: LibraryViewModel = viewModel()
     val libraryState by library.state.collectAsState()
     val controller by PlaybackConnection.controller.collectAsState()
-    val nowPlaying = rememberNowPlaying(controller)
+    val nowPlaying = rememberNowPlayingState(controller)
     val quality by GlassSettings.quality.collectAsState()
     val effects by AudioEffects.state.collectAsState()
 
@@ -75,8 +81,6 @@ private fun GlassWaveRoot() {
     var showEq by remember { mutableStateOf(false) }
 
     val backdrop = rememberLayerBackdrop()
-    val libraryBackdrop = rememberLayerBackdrop()
-    val screenBackdrop = rememberLayerBackdrop()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -96,119 +100,105 @@ private fun GlassWaveRoot() {
     LaunchedEffect(Unit) { ensurePermissionAndScan() }
 
     Box(Modifier.fillMaxSize().background(Ink)) {
-        // High-contrast color orbs and light streaks so lens refraction and chromatic dispersion show clearly
+        // Everything drawn into this layer is what the glass surfaces sample.
         Box(
             Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
         ) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF0E1B33), Color(0xFF090D18), Ink)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0xFF1D3A5F), Color(0xFF0B1120), Ink),
+                            radius = 1400f
+                        )
                     )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.55f), Color.Transparent),
-                        center = Offset(size.width * 0.22f, size.height * 0.20f),
-                        radius = size.width * 0.65f
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.22f, size.height * 0.20f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFA855F7).copy(alpha = 0.50f), Color.Transparent),
-                        center = Offset(size.width * 0.82f, size.height * 0.48f),
-                        radius = size.width * 0.70f
-                    ),
-                    radius = size.width * 0.70f,
-                    center = Offset(size.width * 0.82f, size.height * 0.48f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFF43F5E).copy(alpha = 0.42f), Color.Transparent),
-                        center = Offset(size.width * 0.28f, size.height * 0.82f),
-                        radius = size.width * 0.68f
-                    ),
-                    radius = size.width * 0.68f,
-                    center = Offset(size.width * 0.28f, size.height * 0.82f)
-                )
-                drawLine(
-                    brush = Brush.linearGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = 0.26f), Color.Transparent)
-                    ),
-                    start = Offset(0f, size.height * 0.32f),
-                    end = Offset(size.width, size.height * 0.16f),
-                    strokeWidth = 36f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    brush = Brush.linearGradient(
-                        listOf(Color.Transparent, Color(0xFF7DD3FC).copy(alpha = 0.28f), Color.Transparent)
-                    ),
-                    start = Offset(0f, size.height * 0.88f),
-                    end = Offset(size.width, size.height * 0.70f),
-                    strokeWidth = 44f,
-                    cap = StrokeCap.Round
-                )
-            }
+            )
+            // Soft colour blobs. Glass needs structure behind it to refract: on a flat
+            // gradient the lens edge is invisible, over these it bends visibly.
+            Box(
+                Modifier
+                    .offset(x = (-90).dp, y = 60.dp)
+                    .size(380.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Accent.copy(alpha = 0.45f), Color.Transparent)
+                        ),
+                        CircleShape
+                    )
+            )
+            Box(
+                Modifier
+                    .offset(x = 150.dp, y = 380.dp)
+                    .size(460.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(AccentDeep.copy(alpha = 0.35f), Color.Transparent)
+                        ),
+                        CircleShape
+                    )
+            )
+            Box(
+                Modifier
+                    .offset(x = 30.dp, y = 240.dp)
+                    .size(260.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)
+                        ),
+                        CircleShape
+                    )
+            )
         }
 
-        Box(
-            Modifier
-                .fillMaxSize()
-                .layerBackdrop(screenBackdrop)
-        ) {
-            when (destination) {
-                Destination.Library -> Box(
-                    Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(libraryBackdrop)
-                ) {
-                    LibraryScreen(
-                        state = libraryState,
-                        backdrop = backdrop,
-                        quality = quality,
-                        onQueryChange = library::setQuery,
-                        onScan = { ensurePermissionAndScan() },
-                        onPlay = { tracks, index -> PlaybackActions.play(controller, tracks, index) },
-                        onOpenSettings = { destination = Destination.Settings }
-                    )
-                }
-                Destination.NowPlaying -> NowPlayingScreen(
-                    state = nowPlaying,
-                    backdrop = backdrop,
-                    quality = quality,
-                    onTogglePlay = { togglePlay(controller) },
-                    onNext = { controller?.seekToNextMediaItem() },
-                    onPrevious = { controller?.seekToPreviousMediaItem() },
-                    onSeek = { fraction ->
-                        val duration = controller?.duration ?: 0L
-                        if (duration > 0) controller?.seekTo((duration * fraction).toLong())
-                    },
-                    onToggleShuffle = {
-                        controller?.shuffleModeEnabled = !(controller?.shuffleModeEnabled ?: false)
-                    },
-                    onCycleRepeat = { cycleRepeat(controller) },
-                    onOpenEq = { showEq = true },
-                    onCollapse = { destination = Destination.Library }
-                )
-                Destination.Settings -> SettingsScreen(
-                    quality = quality,
-                    onQualityChange = GlassSettings::setQuality,
-                    onScan = { ensurePermissionAndScan() },
-                    onBack = { destination = Destination.Library },
-                    backdrop = backdrop
-                )
-            }
+        when (destination) {
+            Destination.Library -> LibraryScreen(
+                state = libraryState,
+                backdrop = backdrop,
+                quality = quality,
+                onQueryChange = library::setQuery,
+                onScan = { ensurePermissionAndScan() },
+                onPlay = { tracks, index -> PlaybackActions.play(controller, tracks, index) },
+                onOpenSettings = { destination = Destination.Settings },
+                onCreatePlaylist = { name -> library.createPlaylist(name) },
+                onAddToPlaylist = { playlistId, trackId ->
+                    library.addToPlaylist(playlistId, trackId)
+                },
+                onDeletePlaylist = { playlistId -> library.deletePlaylist(playlistId) }
+            )
+            Destination.NowPlaying -> NowPlayingScreen(
+                nowPlaying = nowPlaying,
+                backdrop = backdrop,
+                quality = quality,
+                onTogglePlay = { togglePlay(controller) },
+                onNext = { controller?.seekToNextMediaItem() },
+                onPrevious = { controller?.seekToPreviousMediaItem() },
+                onSeek = { fraction ->
+                    val duration = controller?.duration ?: 0L
+                    if (duration > 0) controller?.seekTo((duration * fraction).toLong())
+                },
+                onToggleShuffle = {
+                    controller?.shuffleModeEnabled = !(controller?.shuffleModeEnabled ?: false)
+                },
+                onCycleRepeat = { cycleRepeat(controller) },
+                onOpenEq = { showEq = true },
+                onCollapse = { destination = Destination.Library }
+            )
+            Destination.Settings -> SettingsScreen(
+                quality = quality,
+                onQualityChange = GlassSettings::setQuality,
+                onScan = { ensurePermissionAndScan() },
+                onBack = { destination = Destination.Library },
+                backdrop = backdrop
+            )
         }
 
         if (destination == Destination.Library) {
             MiniPlayer(
-                state = nowPlaying,
-                backdrop = libraryBackdrop,
+                nowPlaying = nowPlaying,
+                backdrop = backdrop,
                 quality = quality,
                 onExpand = { destination = Destination.NowPlaying },
                 onTogglePlay = { togglePlay(controller) },
@@ -219,9 +209,22 @@ private fun GlassWaveRoot() {
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
             )
         }
+
+        // Floating tab bar on every screen. The selection pill is glass you can drag.
+        GlassTabBar(
+            tabs = TAB_LABELS,
+            selected = destination.ordinal,
+            onSelect = { destination = Destination.entries[it] },
+            backdrop = backdrop,
+            quality = quality,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp)
+        )
 
         if (showEq) {
             Box(
@@ -232,7 +235,7 @@ private fun GlassWaveRoot() {
             ) {
                 EqSheet(
                     effects = effects,
-                    backdrop = screenBackdrop,
+                    backdrop = backdrop,
                     quality = quality,
                     onDismiss = { showEq = false }
                 )
@@ -240,6 +243,8 @@ private fun GlassWaveRoot() {
         }
     }
 
+    // Ask for the media-notification permission on Android 13+ so the background
+    // playback notification is visible; harmless to skip if already granted.
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }

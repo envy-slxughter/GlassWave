@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,13 +17,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -30,6 +36,7 @@ import androidx.media3.common.Player
 import com.glasswave.data.GlassQuality
 import com.glasswave.playback.NowPlayingState
 import com.glasswave.ui.glass.Artwork
+import com.glasswave.ui.glass.GlassLoupe
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.glass.LiquidSlider
@@ -39,10 +46,12 @@ import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.Mist
 import com.glasswave.ui.theme.MistDim
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 @Composable
 fun NowPlayingScreen(
-    state: NowPlayingState,
+    nowPlaying: State<NowPlayingState>,
     backdrop: Backdrop,
     quality: GlassQuality,
     onTogglePlay: () -> Unit,
@@ -55,14 +64,22 @@ fun NowPlayingScreen(
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier.fillMaxSize()) {
+    val state by nowPlaying
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // Cover shrinks on short screens so the transport row and tab bar always fit.
+        val artSize = minOf(280.dp, maxHeight * 0.36f, maxWidth * 0.82f)
+        val loupeSize = artSize * 0.44f
+
         // Album art backdrop: blurred, darkened copy of the current cover.
         Artwork(
             uri = state.artworkUri,
             modifier = Modifier
                 .fillMaxSize()
                 .blur(48.dp),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Crop,
+            // Blurred and enlarged, so a small decode is invisible here.
+            maxPx = 320
         )
         Box(
             Modifier
@@ -77,7 +94,8 @@ fun NowPlayingScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 40.dp),
+                // Extra bottom room so the floating tab bar never covers the transport row.
+                .padding(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 104.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -107,12 +125,46 @@ fun NowPlayingScreen(
             }
 
             Spacer(Modifier.weight(0.6f))
-            Artwork(
-                uri = state.artworkUri,
-                modifier = Modifier
-                    .size(280.dp)
+
+            // The cover is recorded into its own backdrop layer so the loupe can sample the
+            // artwork itself rather than the page background.
+            val artLayer = rememberLayerBackdrop()
+            val density = LocalDensity.current
+            val artPx = with(density) { artSize.toPx() }
+            Box(
+                Modifier
+                    .size(artSize)
                     .clip(RoundedCornerShape(32.dp))
-            )
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(artLayer)
+                ) {
+                    Artwork(
+                        uri = state.artworkUri,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        maxPx = 900
+                    )
+                }
+                GlassLoupe(
+                    backdrop = artLayer,
+                    quality = quality,
+                    size = loupeSize,
+                    home = Offset(artPx * 0.16f, artPx * 0.16f),
+                    bounds = Size(artPx, artPx)
+                ) {
+                    // Small handle dot so the lens reads as something you can grab.
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(Color.White.copy(alpha = 0.65f))
+                    )
+                }
+            }
+
             Spacer(Modifier.weight(0.4f))
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

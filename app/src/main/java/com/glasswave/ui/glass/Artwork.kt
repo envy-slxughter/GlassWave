@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,29 +19,90 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Loads embedded album art straight from MediaStore's albumart provider, no extra library. */
+/**
+ * Small in-memory album-art cache.
+ *
+ * Before this existed, every row that scrolled into view decoded the full-resolution cover
+ * from MediaStore again. That is a disk read plus a multi-megapixel JPEG decode per row, all
+ * on the way into the list, which is exactly what made scrolling stutter. Bitmaps are now
+ * decoded once, downscaled to the size actually needed, and reused.
+ */
+private object ArtworkCache {
+
+    private const val MAX_BYTES = 24 * 1024 * 1024
+
+    private val cache = object : LruCache<String, Bitmap>(MAX_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    fun get(key: String): Bitmap? = cache.get(key)
+
+    fun put(key: String, bitmap: Bitmap) {
+        cache.put(key, bitmap)
+    }
+}
+
+/** Decodes only as many pixels as [maxPx] needs, so a 3000px cover never lands in memory. */
+private fun sampleSizeFor(width: Int, height: Int, maxPx: Int): Int {
+    if (width <= 0 || height <= 0) return 1
+    var sample = 1
+    var longest = maxOf(width, height)
+    while (longest / 2 >= maxPx) {
+        longest /= 2
+        sample *= 2
+    }
+    return sample
+}
+
+/**
+ * Loads embedded album art straight from MediaStore's albumart provider, no extra library.
+ *
+ * [maxPx] is the longest edge in pixels the caller can actually display. Rows ask for ~320,
+ * the full-size player asks for more; each distinct size gets its own cached decode.
+ */
 @Composable
-fun artworkBitmap(uri: Uri?): Bitmap? {
+fun artworkBitmap(uri: Uri?, maxPx: Int = 320): Bitmap? {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
-        value = if (uri == null) null else loadArtwork(context, uri)
+    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = uri, key2 = maxPx) {
+        value = if (uri == null) null else loadArtwork(context, uri, maxPx)
     }
     return bitmap
 }
 
-private suspend fun loadArtwork(context: Context, uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
-    runCatching {
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-    }.getOrNull()
-}
+private suspend fun loadArtwork(context: Context, uri: Uri, maxPx: Int): Bitmap? =
+    withContext(Dispatchers.IO) {
+        val key = "$uri@$maxPx"
+        ArtworkCache.get(key)?.let { return@withContext it }
+
+        runCatching {
+            val resolver = context.contentResolver
+
+            // Pass 1: read the dimensions only, so we know how much to subsample.
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+
+            // Pass 2: decode at the reduced size.
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxPx)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bitmap = resolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
+
+            bitmap?.also { ArtworkCache.put(key, it) }
+        }.getOrNull()
+    }
 
 @Composable
 fun Artwork(
     uri: Uri?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    maxPx: Int = 320
 ) {
-    val bitmap = artworkBitmap(uri)
+    val bitmap = artworkBitmap(uri, maxPx)
     Box(modifier.background(Color(0xFF1B1E28))) {
         if (bitmap != null) {
             Image(

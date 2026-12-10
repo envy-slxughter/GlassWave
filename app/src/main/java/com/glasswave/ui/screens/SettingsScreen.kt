@@ -1,6 +1,8 @@
 package com.glasswave.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +42,9 @@ fun SettingsScreen(
     Column(
         modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 48.dp),
+            .verticalScroll(rememberScrollState())
+            // Bottom inset keeps the last card clear of the floating tab bar.
+            .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

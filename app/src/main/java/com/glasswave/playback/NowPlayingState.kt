@@ -3,6 +3,7 @@ package com.glasswave.playback
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,20 +28,28 @@ data class NowPlayingState(
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 }
 
-/** Polls the Media3 controller into Compose state (position updates while playing). */
+/**
+ * Polls the Media3 controller into a [State] holder.
+ *
+ * Returning the holder rather than the value is deliberate: the caller passes it down and
+ * only the player UI reads it. Reading it here in the root would re-compose the whole app
+ * (library list included) twice a second, which is what made scrolling feel rough.
+ */
 @Composable
-fun rememberNowPlaying(controller: MediaController?): NowPlayingState {
-    var state by remember { mutableStateOf(NowPlayingState()) }
+fun rememberNowPlayingState(controller: MediaController?): State<NowPlayingState> {
+    val state = remember { mutableStateOf(NowPlayingState()) }
 
     LaunchedEffect(controller) {
         if (controller == null) {
-            state = NowPlayingState()
+            state.value = NowPlayingState()
             return@LaunchedEffect
         }
+
+        // A playing track needs a smooth progress bar; a paused one does not.
         while (true) {
             val item: MediaItem? = controller.currentMediaItem
             val metadata = item?.mediaMetadata
-            state = NowPlayingState(
+            state.value = NowPlayingState(
                 hasItem = item != null,
                 isPlaying = controller.isPlaying,
                 title = metadata?.title?.toString() ?: "Nothing playing",
@@ -51,7 +60,7 @@ fun rememberNowPlaying(controller: MediaController?): NowPlayingState {
                 shuffle = controller.shuffleModeEnabled,
                 repeatMode = controller.repeatMode
             )
-            delay(500)
+            delay(if (controller.isPlaying) 500 else 1000)
         }
     }
     return state

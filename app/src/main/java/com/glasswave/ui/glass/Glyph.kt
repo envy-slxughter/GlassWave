@@ -56,3 +56,47 @@ fun TransportGlyph(type: GlyphType, tint: Color, modifier: Modifier = Modifier, 
         }
     }
 }
+
+/** Magnifier for the search field. Hand-drawn so no icon dependency is needed. */
+@Composable
+fun SearchGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 18) {
+    Canvas(modifier.size(size.dp)) {
+        val r = this.size.minDimension * 0.30f
+        val center = Offset(this.size.width * 0.42f, this.size.height * 0.42f)
+        drawCircle(
+            color = tint,
+            radius = r,
+            center = center,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = this.size.width * 0.09f)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(center.x + r * 0.72f, center.y + r * 0.72f),
+            end = Offset(this.size.width * 0.88f, this.size.height * 0.88f),
+            strokeWidth = this.size.width * 0.09f,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+    }
+}
+
+/** Thin chevron used as an "open" affordance on artist rows. */
+@Composable
+fun ChevronGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 16, down: Boolean = false) {
+    Canvas(modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val start = Offset(w * 0.3f, if (down) h * 0.4f else h * 0.36f)
+        val mid = Offset(w * 0.52f, if (down) h * 0.66f else h * 0.62f)
+        val end = Offset(w * 0.74f, if (down) h * 0.4f else h * 0.36f)
+        val path = Path().apply {
+            moveTo(start.x, start.y)
+            lineTo(mid.x, mid.y)
+            lineTo(end.x, end.y)
+        }
+        drawPath(path, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = w * 0.1f,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        ))
+    }
+}

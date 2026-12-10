@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,7 +33,7 @@ import com.kyant.backdrop.Backdrop
 /** Floating bottom mini-player: art, title, and a compact transport row over glass. */
 @Composable
 fun MiniPlayer(
-    state: NowPlayingState,
+    nowPlaying: State<NowPlayingState>,
     backdrop: Backdrop,
     quality: GlassQuality,
     onExpand: () -> Unit,
@@ -40,6 +42,7 @@ fun MiniPlayer(
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val state by nowPlaying
     if (!state.hasItem) return
 
     Column(
@@ -53,7 +56,8 @@ fun MiniPlayer(
                 uri = state.artworkUri,
                 modifier = Modifier
                     .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp)),
+                maxPx = 160
             )
             Spacer(Modifier.width(12.dp))
             Column(
