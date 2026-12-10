@@ -60,7 +60,9 @@ fun MiniPlayer(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Artwork(
+                trackId = state.trackId,
                 uri = state.artworkUri,
+                label = state.title,
                 modifier = Modifier
                     .size(46.dp)
                     .clip(RoundedCornerShape(14.dp)),

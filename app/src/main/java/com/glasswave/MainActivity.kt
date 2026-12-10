@@ -48,7 +48,25 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.blur
 import com.glasswave.playback.NowPlayingState
-import com.glasswave.ui.glass.Artwork
+import com.glasswave.ui.screens.GlassSearchField
+import com.glasswave.ui.glass.SongArtwork
+import com.glasswave.ui.glass.SearchGlyph
+import com.glasswave.ui.glass.LiquidButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import com.glasswave.ui.theme.Mist
+import androidx.compose.foundation.layout.Row
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedVisibility
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.glasswave.ui.theme.GlassWaveTheme
 import com.glasswave.ui.theme.Accent
@@ -81,6 +99,7 @@ private fun GlassWaveRoot() {
 
     var destination by remember { mutableStateOf(Destination.Library) }
     var showEq by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
 
     val backdrop = rememberLayerBackdrop()
 
@@ -113,7 +132,6 @@ private fun GlassWaveRoot() {
                 state = libraryState,
                 backdrop = backdrop,
                 quality = quality,
-                onQueryChange = library::setQuery,
                 onScan = { ensurePermissionAndScan() },
                 onPlay = { tracks, index -> PlaybackActions.play(controller, tracks, index) },
                 onOpenSettings = { destination = Destination.Settings },
@@ -151,21 +169,73 @@ private fun GlassWaveRoot() {
         }
 
         if (destination == Destination.Library) {
-            MiniPlayer(
-                nowPlaying = nowPlaying,
-                backdrop = backdrop,
-                quality = quality,
-                onExpand = { destination = Destination.NowPlaying },
-                onTogglePlay = { togglePlay(controller) },
-                onNext = { controller?.seekToNextMediaItem() },
-                onSeek = { fraction ->
-                    val duration = controller?.duration ?: 0L
-                    if (duration > 0) controller?.seekTo((duration * fraction).toLong())
-                },
-                modifier = Modifier
+            // Bottom bar: mini player pill + a separate round search button. Search is here
+            // rather than in the header so it is reachable one-handed, and the floating input
+            // opens directly above both.
+            Column(
+                Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 22.dp)
-            )
+                    .fillMaxWidth()
+                    .imePadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = searching,
+                    enter = fadeIn(animationSpec = tween(140)) + expandVertically(
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 620f),
+                        expandFrom = Alignment.Bottom
+                    ),
+                    exit = fadeOut(animationSpec = tween(110)) + shrinkVertically(
+                        animationSpec = spring(dampingRatio = 0.95f, stiffness = 700f),
+                        shrinkTowards = Alignment.Bottom
+                    )
+                ) {
+                    GlassSearchField(
+                        query = libraryState.query,
+                        onQueryChange = library::setQuery,
+                        backdrop = backdrop,
+                        quality = quality
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val hasItem = nowPlaying.value.hasItem
+                    if (hasItem) {
+                        MiniPlayer(
+                            nowPlaying = nowPlaying,
+                            backdrop = backdrop,
+                            quality = quality,
+                            onExpand = { destination = Destination.NowPlaying },
+                            onTogglePlay = { togglePlay(controller) },
+                            onNext = { controller?.seekToNextMediaItem() },
+                            onSeek = { fraction ->
+                                val duration = controller?.duration ?: 0L
+                                if (duration > 0) controller?.seekTo((duration * fraction).toLong())
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+
+                    LiquidButton(
+                        backdrop = backdrop,
+                        quality = quality,
+                        size = 58.dp,
+                        onClick = {
+                            searching = !searching
+                            if (!searching) library.setQuery("")
+                        }
+                    ) {
+                        SearchGlyph(if (searching) Accent else Mist, size = 22)
+                    }
+                }
+            }
         }
 
         if (showEq) {
@@ -213,7 +283,7 @@ private fun AppBackground(
     nowPlaying: State<NowPlayingState>,
     backdrop: LayerBackdrop
 ) {
-    val artworkUri = nowPlaying.value.artworkUri
+    val state = nowPlaying.value
 
     Box(
         Modifier
@@ -232,27 +302,31 @@ private fun AppBackground(
                 )
         )
 
-        if (artworkUri != null) {
-            // Only lightly blurred on purpose. The glass panes add their own 24dp frost,
-            // and if the backdrop under them is already mush the refraction has no edges to
-            // bend - which is what made the glass look flat.
-            Artwork(
-                uri = artworkUri,
+        if (state.hasItem) {
+            // The same composable the rows use, so a track without embedded art still fills
+            // the screen with its own gradient instead of leaving the glass over black.
+            // Blurred just enough that text stays readable and the lens still has structure.
+            SongArtwork(
+                trackId = state.trackId,
+                uri = state.artworkUri,
+                label = state.title,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(22.dp),
+                    .blur(24.dp),
                 contentScale = ContentScale.Crop,
-                maxPx = 320
+                maxPx = 512,
+                showNote = false
             )
-            // Scrims keep text readable over a bright cover without killing the colour.
+            // Scrim: legibility without washing the colour out - the colour is what the
+            // glass refracts.
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Ink.copy(alpha = 0.58f),
-                                Ink.copy(alpha = 0.80f)
+                                Ink.copy(alpha = 0.42f),
+                                Ink.copy(alpha = 0.74f)
                             )
                         )
                     )
@@ -266,7 +340,7 @@ private fun AppBackground(
                 .size(380.dp)
                 .background(
                     Brush.radialGradient(
-                        listOf(Accent.copy(alpha = if (artworkUri == null) 0.45f else 0.20f), Color.Transparent)
+                        listOf(Accent.copy(alpha = if (state.hasItem) 0.18f else 0.45f), Color.Transparent)
                     ),
                     CircleShape
                 )
@@ -277,7 +351,7 @@ private fun AppBackground(
                 .size(460.dp)
                 .background(
                     Brush.radialGradient(
-                        listOf(AccentDeep.copy(alpha = if (artworkUri == null) 0.35f else 0.18f), Color.Transparent)
+                        listOf(AccentDeep.copy(alpha = if (state.hasItem) 0.16f else 0.35f), Color.Transparent)
                     ),
                     CircleShape
                 )

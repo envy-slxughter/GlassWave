@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 
 data class NowPlayingState(
     val hasItem: Boolean = false,
+    val trackId: Long? = null,
     val isPlaying: Boolean = false,
     val title: String = "",
     val artist: String = "",
@@ -51,6 +52,9 @@ fun rememberNowPlayingState(controller: MediaController?): State<NowPlayingState
             val metadata = item?.mediaMetadata
             state.value = NowPlayingState(
                 hasItem = item != null,
+                // PlaybackActions stores the library track id as the media id, so the player
+                // and the app backdrop can ask MediaStore for the same thumbnail the rows use.
+                trackId = item?.mediaId?.toLongOrNull(),
                 isPlaying = controller.isPlaying,
                 title = metadata?.title?.toString() ?: "Nothing playing",
                 artist = metadata?.artist?.toString() ?: "Local library",

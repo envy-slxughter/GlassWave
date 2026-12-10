@@ -78,14 +78,16 @@ fun Modifier.liquidGlass(
     val scale: Float = interaction?.scaleFactor ?: 1f
     val full = quality == GlassQuality.FULL
 
-    // Short frost. Long blur destroys the structure behind the pane, and structure is the
-    // only thing the lens has to bend - so heavy blur is what made the glass look flat.
-    val blurRadius = if (full) 3.dp else 5.dp
+    // Almost no frost. The lens is what makes this read as glass; blur on top of it only
+    // smears the structure the lens is bending, which is what made panes look like flat
+    // tinted plastic. 2dp keeps the texture without erasing it.
+    val blurRadius = if (full) 2.dp else 4.dp
 
-    // Fixed refraction geometry rather than radius-derived: a consistent bevel across every
-    // pane, swelling slightly while the glass is pressed.
-    val refractionHeight = 16.dp * (1f + 0.25f * press)
-    val refractionAmount = 34.dp * (1f + 0.20f * press + 0.15f * dragMag)
+    // High refraction: a tall, strongly displaced edge. The bevel is what sells thickness,
+    // so it is fixed rather than derived from the corner radius - small panes get the same
+    // bevel as large ones.
+    val refractionHeight = 20.dp * (1f + 0.22f * press)
+    val refractionAmount = 48.dp * (1f + 0.18f * press + 0.14f * dragMag)
 
     return this.drawBackdrop(
         backdrop = backdrop,
@@ -115,10 +117,11 @@ fun Modifier.liquidGlass(
             if (!reflective) {
                 null
             } else {
+                // Restrained rim light: a hint of a lit edge, not a drawn outline.
                 Highlight.Default.copy(
-                    width = 0.7.dp,
-                    blurRadius = 1.6.dp,
-                    alpha = (0.32f + 0.22f * press).coerceIn(0f, 1f)
+                    width = 0.8.dp,
+                    blurRadius = 2.dp,
+                    alpha = (0.30f + 0.20f * press).coerceIn(0f, 1f)
                 )
             }
         },
@@ -142,14 +145,14 @@ fun Modifier.liquidGlass(
 
             val outline = shape.createOutline(size, layoutDirection, this)
 
-            // Barely-there body wash, so the pane has substance without hiding the backdrop.
+            // Light surface tint. One flat 6% white wash - no gradient bands, no stroke.
+            // Anything heavier hides the refracted backdrop and the glass reads as plastic.
             drawOutline(
                 outline = outline,
                 brush = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.035f + 0.025f * press),
-                        Color.Transparent,
-                        Color(0xFF8FB6FF).copy(alpha = 0.025f)
+                        Color.White.copy(alpha = 0.06f + 0.025f * press),
+                        Color.White.copy(alpha = 0.06f)
                     )
                 )
             )

@@ -143,13 +143,18 @@ fun NowPlayingScreen(
                     .fillMaxSize()
                     .layerBackdrop(albumBackdrop)
             ) {
+                // Same art source as the rows, including the gradient fallback, so a song
+                // with no embedded cover still fills the player with colour behind glass.
                 Artwork(
+                    trackId = state.trackId,
                     uri = state.artworkUri,
+                    label = state.title,
                     modifier = Modifier
                         .fillMaxSize()
                         .blur(18.dp),
                     contentScale = ContentScale.Crop,
-                    maxPx = 420
+                    maxPx = 512,
+                    showNote = false
                 )
                 Box(
                     Modifier
@@ -178,7 +183,9 @@ fun NowPlayingScreen(
                 Spacer(Modifier.weight(0.5f))
 
                 Artwork(
+                    trackId = state.trackId,
                     uri = state.artworkUri,
+                    label = state.title,
                     modifier = Modifier
                         .size(artSize)
                         .clip(RoundedCornerShape(26.dp)),
