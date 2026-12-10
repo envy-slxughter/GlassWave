@@ -6,7 +6,15 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.util.LruCache
-import android.util.Size
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -82,7 +90,7 @@ private suspend fun loadArtwork(context: Context, uri: Uri, maxPx: Int): Bitmap?
             // Fast path (Android 10+): the media provider decodes and downsamples for us,
             // which is much cheaper than reading the whole file and scaling it here.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val thumb = resolver.loadThumbnail(uri, Size(maxPx, maxPx), null)
+                val thumb = resolver.loadThumbnail(uri, android.util.Size(maxPx, maxPx), null)
                 ArtworkCache.put(key, thumb)
                 return@runCatching thumb
             }
@@ -110,7 +118,7 @@ fun Artwork(
     maxPx: Int = 320
 ) {
     val bitmap = artworkBitmap(uri, maxPx)
-    Box(modifier.background(Color(0xFF1B1E28))) {
+    Box(modifier.background(Color(0xFF1B2130))) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap.asImageBitmap(),
@@ -118,6 +126,74 @@ fun Artwork(
                 modifier = Modifier.matchParentSize(),
                 contentScale = contentScale
             )
+        } else {
+            // No embedded cover, still loading, or a dead albumart uri: show a clearly
+            // visible note. The old version drew nothing at all, which is why rows looked
+            // like they had no icon.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF2C3550), Color(0xFF1B2130))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                MusicNoteGlyph(
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.fillMaxSize(0.46f)
+                )
+            }
         }
+    }
+}
+
+/**
+ * Simple eighth-note glyph. Drawn with two primitives so it stays crisp at any size and needs
+ * no icon dependency.
+ */
+@Composable
+fun MusicNoteGlyph(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+
+        // Stem, running up the right side of the note head.
+        val stemX = w * 0.62f
+        val stemTop = h * 0.14f
+        val stemBottom = h * 0.70f
+        drawLine(
+            color = tint,
+            start = Offset(stemX, stemTop),
+            end = Offset(stemX, stemBottom),
+            strokeWidth = w * 0.11f,
+            cap = StrokeCap.Round
+        )
+
+        // Flag sweeping down from the top of the stem.
+        val flag = Path().apply {
+            moveTo(stemX, stemTop)
+            cubicTo(
+                w * 0.98f, h * 0.20f,
+                w * 0.90f, h * 0.42f,
+                w * 0.70f, h * 0.46f
+            )
+        }
+        drawPath(
+            path = flag,
+            color = tint,
+            style = Stroke(width = w * 0.10f, cap = StrokeCap.Round)
+        )
+
+        // Note head, filled ellipse anchored to the bottom of the stem.
+        drawOval(
+            color = tint,
+            topLeft = Offset(w * 0.18f, h * 0.62f),
+            size = Size(w * 0.46f, h * 0.30f)
+        )
     }
 }

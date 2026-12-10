@@ -26,6 +26,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 
@@ -77,11 +78,14 @@ fun Modifier.liquidGlass(
     val scale: Float = interaction?.scaleFactor ?: 1f
     val full = quality == GlassQuality.FULL
 
-    val blurRadius = if (full) frost else frost * 0.55f
+    // Short frost. Long blur destroys the structure behind the pane, and structure is the
+    // only thing the lens has to bend - so heavy blur is what made the glass look flat.
+    val blurRadius = if (full) 3.dp else 5.dp
 
-    // Refraction: tall enough on the edge to look like a bevel, and it swells on press.
-    val refractionHeight = radius * (0.85f + 0.35f * press + 0.2f * dragMag)
-    val refractionAmount = radius * (1.3f + 0.5f * press + 0.4f * dragMag)
+    // Fixed refraction geometry rather than radius-derived: a consistent bevel across every
+    // pane, swelling slightly while the glass is pressed.
+    val refractionHeight = 16.dp * (1f + 0.25f * press)
+    val refractionAmount = 34.dp * (1f + 0.20f * press + 0.15f * dragMag)
 
     return this.drawBackdrop(
         backdrop = backdrop,
@@ -96,34 +100,41 @@ fun Modifier.liquidGlass(
                     depthEffect = true,
                     chromaticAberration = true
                 )
-            } else {
-                lens(refractionHeight.toPx() * 0.7f, refractionAmount.toPx() * 0.7f)
             }
         },
         layerBlock = {
-            val stretch = 1f + 0.07f * dragMag + 0.02f * press
-            val squash = 1f - 0.05f * dragMag - 0.01f * press
+            val stretch = 1f + 0.05f * dragMag + 0.02f * press
+            val squash = 1f - 0.04f * dragMag - 0.01f * press
             scaleX = scale * stretch
             scaleY = scale * squash
-            translationX = drag.x * 0.2f
-            translationY = drag.y * 0.2f
+            translationX = drag.x * 0.18f
+            translationY = drag.y * 0.18f
         },
-        // No Highlight rim: it stroked the whole outline, which is exactly the "outline
-        // thing" that made the glass look drawn-on rather than lit.
-        highlight = null,
+        // Subtle rim light only. A wide highlight reads as a drawn border.
+        highlight = {
+            if (!reflective) {
+                null
+            } else {
+                Highlight.Default.copy(
+                    width = 0.7.dp,
+                    blurRadius = 1.6.dp,
+                    alpha = (0.32f + 0.22f * press).coerceIn(0f, 1f)
+                )
+            }
+        },
         innerShadow = {
             InnerShadow(
-                radius = 10.dp,
-                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 4.dp),
-                color = Color.Black.copy(alpha = 0.30f),
-                alpha = 0.9f
+                radius = 9.dp,
+                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 3.5.dp),
+                color = Color.Black.copy(alpha = 0.26f),
+                alpha = 0.85f
             )
         },
         shadow = {
             Shadow(
-                radius = 20.dp + 8.dp * dragMag,
-                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 8.dp + 6.dp * dragMag),
-                color = Color.Black.copy(alpha = 0.42f)
+                radius = 18.dp + 6.dp * dragMag,
+                offset = androidx.compose.ui.unit.DpOffset(0f.dp, 7.dp + 5.dp * dragMag),
+                color = Color.Black.copy(alpha = 0.38f)
             )
         },
         onDrawSurface = {
@@ -131,41 +142,26 @@ fun Modifier.liquidGlass(
 
             val outline = shape.createOutline(size, layoutDirection, this)
 
-            // Body: barely-there neutral wash, cooler toward the bottom.
+            // Barely-there body wash, so the pane has substance without hiding the backdrop.
             drawOutline(
                 outline = outline,
                 brush = Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.05f + 0.04f * press),
-                        Color.White.copy(alpha = 0.012f),
-                        Color(0xFF8FB6FF).copy(alpha = 0.045f)
+                        Color.White.copy(alpha = 0.035f + 0.025f * press),
+                        Color.Transparent,
+                        Color(0xFF8FB6FF).copy(alpha = 0.025f)
                     )
                 )
             )
 
-            // Light landing on the upper lip: strongest at the very top, gone by ~22% of the
-            // height, so the sides and bottom stay clean.
+            // Light landing on the top lip, gone by 18% height. Fill only - no stroke, no
+            // outline around the shape.
             drawOutline(
                 outline = outline,
                 brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = (0.30f + 0.22f * press).coerceIn(0f, 1f)),
-                    0.10f to Color.White.copy(alpha = 0.10f),
-                    0.22f to Color.Transparent
-                )
-            )
-
-            // Slow sheen that follows the finger, very light so it never looks like a stripe.
-            val travel = (drag.x + drag.y * 0.45f).coerceIn(-size.width, size.width)
-            drawOutline(
-                outline = outline,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.055f + 0.04f * press),
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.02f)
-                    ),
-                    start = Offset(travel * 0.6f - size.width * 0.35f, 0f),
-                    end = Offset(size.width * 1.15f + travel * 0.6f, size.height)
+                    0f to Color.White.copy(alpha = (0.16f + 0.12f * press).coerceIn(0f, 1f)),
+                    0.10f to Color.White.copy(alpha = 0.05f),
+                    0.18f to Color.Transparent
                 )
             )
         }

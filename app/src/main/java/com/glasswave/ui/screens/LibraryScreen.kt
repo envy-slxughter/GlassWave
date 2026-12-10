@@ -66,6 +66,7 @@ import com.glasswave.ui.LibraryState
 import com.glasswave.ui.glass.Artwork
 import com.glasswave.ui.glass.ChevronGlyph
 import com.glasswave.ui.glass.GlassTabBar
+import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.glass.SearchGlyph
 import com.glasswave.ui.glass.entrance
 import com.glasswave.ui.glass.liquidGlass
@@ -127,6 +128,8 @@ fun LibraryScreen(
             LibraryHeader(
                 songCount = state.tracks.size,
                 artistCount = state.artists.size,
+                backdrop = backdrop,
+                quality = quality,
                 searching = searching,
                 onToggleSearch = {
                     searching = !searching
@@ -310,10 +313,15 @@ fun LibraryScreen(
 private fun LibraryHeader(
     songCount: Int,
     artistCount: Int,
+    backdrop: Backdrop,
+    quality: GlassQuality,
     searching: Boolean,
     onToggleSearch: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    // Title block and the two circular glass buttons sit on one horizontal row. The buttons
+    // are separate floating glass surfaces - not merged into a pill around the title, and
+    // with no outline of any kind.
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -328,52 +336,36 @@ private fun LibraryHeader(
                 color = MistDim
             )
         }
-        IconCircle(
-            background = if (searching) {
-                Accent.copy(alpha = 0.20f)
-            } else {
-                Color.White.copy(alpha = 0.10f)
-            },
-            onClick = onToggleSearch
-        ) {
-            SearchGlyph(if (searching) Accent else Mist, size = 20)
-        }
-        Spacer(Modifier.width(8.dp))
-        IconCircle(onClick = onOpenSettings) {
-            SettingsGlyph(tint = Mist)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LiquidButton(
+                backdrop = backdrop,
+                quality = quality,
+                size = 44.dp,
+                onClick = onToggleSearch
+            ) {
+                SearchGlyph(if (searching) Accent else Mist, size = 20)
+            }
+            LiquidButton(
+                backdrop = backdrop,
+                quality = quality,
+                size = 44.dp,
+                onClick = onOpenSettings
+            ) {
+                SettingsGlyph(tint = Mist)
+            }
         }
     }
 }
 
-/** Circular icon button with the same press dip as list rows. */
-@Composable
-private fun IconCircle(
-    onClick: () -> Unit,
-    background: Color = Color.White.copy(alpha = 0.09f),
-    content: @Composable () -> Unit
-) {
-    val source = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(background)
-            .pressScale(source, 0.9f)
-            .clickable(interactionSource = source, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        content()
-    }
-}
-
-/** Minimal gear-ish indicator: two stacked sliders read as "settings" at this size. */
+/** Minimal two-slider "settings" mark. Bright by default so it is never invisible. */
 @Composable
 private fun SettingsGlyph(tint: Color, modifier: Modifier = Modifier) {
     androidx.compose.foundation.Canvas(modifier.size(18.dp)) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.11f
-        listOf(0.3f, 0.7f).forEachIndexed { index, y ->
+        val stroke = w * 0.12f
+        listOf(0.32f, 0.68f).forEachIndexed { index, y ->
             drawLine(
                 color = tint,
                 start = androidx.compose.ui.geometry.Offset(w * 0.1f, h * y),
@@ -382,7 +374,11 @@ private fun SettingsGlyph(tint: Color, modifier: Modifier = Modifier) {
                 cap = androidx.compose.ui.graphics.StrokeCap.Round
             )
             val knobX = if (index == 0) w * 0.62f else w * 0.38f
-            drawCircle(color = tint, radius = stroke * 1.35f, center = androidx.compose.ui.geometry.Offset(knobX, h * y))
+            drawCircle(
+                color = tint,
+                radius = stroke * 1.4f,
+                center = androidx.compose.ui.geometry.Offset(knobX, h * y)
+            )
         }
     }
 }
