@@ -23,10 +23,13 @@ object GlassSettings {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
+        // First launch (nothing stored) is always FULL liquid glass. Only an explicit
+        // choice in Settings lowers the rendering budget.
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_QUALITY, GlassQuality.FULL.name)
-        _quality.value = runCatching { GlassQuality.valueOf(stored ?: "") }
-            .getOrDefault(GlassQuality.FULL)
+            .getString(KEY_QUALITY, null)
+        _quality.value = stored
+            ?.let { runCatching { GlassQuality.valueOf(it) }.getOrNull() }
+            ?: GlassQuality.FULL
     }
 
     fun setQuality(quality: GlassQuality) {

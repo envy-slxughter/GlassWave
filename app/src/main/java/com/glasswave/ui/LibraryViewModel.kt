@@ -51,20 +51,15 @@ data class LibraryState(
     val albums: List<AlbumGroup> = visibleTracks.groupByAlbum()
 
     /**
-     * Playlists resolved to actual tracks.
-     *
-     * Empty playlists are kept on purpose: a playlist you just created has no songs yet, and
-     * filtering those out made "New playlist" look broken because the new row never appeared.
-     * Tracks that are no longer on the device are skipped.
+     * Playlists resolved to actual tracks. Empty playlists are kept: a playlist created
+     * from the Playlists tab starts with no songs, and previously it was filtered out
+     * until a song was added, which made creation look broken.
      */
     val resolvedPlaylists: List<ResolvedPlaylist> = run {
         if (playlists.isEmpty()) return@run emptyList()
         val byId = tracks.associateBy { it.id }
         playlists.map { playlist ->
-            ResolvedPlaylist(
-                playlist = playlist,
-                tracks = playlist.trackIds.mapNotNull { byId[it] }
-            )
+            ResolvedPlaylist(playlist, playlist.trackIds.mapNotNull { byId[it] })
         }
     }
 }

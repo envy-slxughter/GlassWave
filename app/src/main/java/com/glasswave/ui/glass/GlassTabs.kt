@@ -33,7 +33,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -43,7 +42,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.glasswave.data.GlassQuality
 import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.Mist
@@ -82,7 +80,8 @@ fun GlassTabBar(
                 backdrop,
                 quality,
                 RoundedCornerShape(percent = 50),
-                radius = 18.dp
+                radius = 18.dp,
+                rim = false
             )
     ) {
         val tabWidth = with(density) { maxWidth.toPx() / tabs.size }
@@ -189,11 +188,11 @@ fun GlassTabBar(
                     quality,
                     RoundedCornerShape(percent = 50),
                     radius = 15.dp,
-                    interaction = interaction
+                    interaction = interaction,
+                    rim = false
                 )
         ) {
-            // A dark base plus a light accent wash. Without the base the frosted pill went
-            // almost white, which was why the active tab's label disappeared into it.
+            // Accent wash so the selected tab reads clearly over a clear glass bar.
             Box(
                 Modifier
                     .matchParentSize()
@@ -201,21 +200,8 @@ fun GlassTabBar(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF10131C).copy(alpha = 0.55f),
-                                Color(0xFF0A0C12).copy(alpha = 0.42f)
-                            )
-                        )
-                    )
-            )
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Accent.copy(alpha = 0.30f),
-                                Accent.copy(alpha = 0.10f)
+                                Accent.copy(alpha = 0.26f),
+                                Accent.copy(alpha = 0.09f)
                             )
                         )
                     )
@@ -233,13 +219,9 @@ fun GlassTabBar(
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 13.sp,
-                            letterSpacing = 0.2.sp
-                        ),
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isActive) Color.White else MistDim,
-                        maxLines = 1,
+                        color = if (isActive) Mist else MistDim,
                         textAlign = TextAlign.Center
                     )
                 }

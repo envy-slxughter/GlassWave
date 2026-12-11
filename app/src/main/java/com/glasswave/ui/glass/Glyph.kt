@@ -4,9 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
 enum class GlyphType { Play, Pause, Next, Previous }
@@ -57,6 +61,39 @@ fun TransportGlyph(type: GlyphType, tint: Color, modifier: Modifier = Modifier, 
     }
 }
 
+/** Music-note fallback shown when a track has no embedded cover art. */
+@Composable
+fun MusicNoteGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 22) {
+    Canvas(modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val headRadius = w * 0.15f
+        val headCenter = Offset(w * 0.30f, h * 0.72f)
+        drawCircle(tint, radius = headRadius, center = headCenter)
+        drawLine(
+            color = tint,
+            start = Offset(headCenter.x + headRadius * 0.9f, headCenter.y),
+            end = Offset(w * 0.64f, h * 0.18f),
+            strokeWidth = w * 0.10f,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        val flag = Path().apply {
+            moveTo(w * 0.64f, h * 0.18f)
+            lineTo(w * 0.86f, h * 0.30f)
+            lineTo(w * 0.64f, h * 0.42f)
+        }
+        drawPath(
+            flag,
+            tint,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = w * 0.09f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
+    }
+}
+
 /** Magnifier for the search field. Hand-drawn so no icon dependency is needed. */
 @Composable
 fun SearchGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 18) {
@@ -101,94 +138,152 @@ fun ChevronGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 16, dow
     }
 }
 
-/** Two crossing arrows. Tinted by the caller to show whether shuffle is on. */
+/** Two crossing arrows: the standard "shuffle" mark. */
 @Composable
 fun ShuffleGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 22) {
     Canvas(modifier.size(size.dp)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = w * 0.095f
-        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        val stroke = w * 0.09f
 
-        // Lower arrow: bottom-left to top-right.
-        val lower = Path().apply {
-            moveTo(w * 0.12f, h * 0.74f)
-            cubicTo(w * 0.34f, h * 0.74f, w * 0.52f, h * 0.26f, w * 0.74f, h * 0.26f)
-        }
-        drawPath(lower, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap))
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.14f, h * 0.28f),
+            end = Offset(w * 0.78f, h * 0.70f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.14f, h * 0.72f),
+            end = Offset(w * 0.78f, h * 0.30f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        // Arrow heads on the right-hand ends.
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.64f, h * 0.62f),
+            end = Offset(w * 0.80f, h * 0.72f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.80f, h * 0.72f),
+            end = Offset(w * 0.70f, h * 0.56f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.64f, h * 0.38f),
+            end = Offset(w * 0.80f, h * 0.28f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.80f, h * 0.28f),
+            end = Offset(w * 0.70f, h * 0.44f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
 
-        // Upper arrow: top-left to bottom-right.
-        val upper = Path().apply {
-            moveTo(w * 0.12f, h * 0.26f)
-            cubicTo(w * 0.34f, h * 0.26f, w * 0.52f, h * 0.74f, w * 0.74f, h * 0.74f)
-        }
-        drawPath(upper, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap))
+/** Rounded loop with arrows; [one] overlays a small "1" for repeat-one mode. */
+@Composable
+fun RepeatGlyph(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Int = 22,
+    one: Boolean = false
+) {
+    Canvas(modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.085f
 
-        // Arrow heads.
-        listOf(h * 0.26f, h * 0.74f).forEach { y ->
-            val head = Path().apply {
-                moveTo(w * 0.66f, y - h * 0.10f)
-                lineTo(w * 0.78f, y)
-                lineTo(w * 0.66f, y + h * 0.10f)
-            }
-            drawPath(head, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap))
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.16f, h * 0.28f),
+            size = Size(w * 0.68f, h * 0.44f),
+            cornerRadius = CornerRadius(w * 0.16f),
+            style = Stroke(width = stroke)
+        )
+
+        // Arrow heads: top-right and bottom-left, showing the loop direction.
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.68f, h * 0.21f),
+            end = Offset(w * 0.84f, h * 0.28f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.84f, h * 0.28f),
+            end = Offset(w * 0.68f, h * 0.35f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.32f, h * 0.79f),
+            end = Offset(w * 0.16f, h * 0.72f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.16f, h * 0.72f),
+            end = Offset(w * 0.32f, h * 0.65f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+
+        if (one) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.48f, h * 0.39f),
+                end = Offset(w * 0.48f, h * 0.61f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.40f, h * 0.45f),
+                end = Offset(w * 0.48f, h * 0.39f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
         }
     }
 }
 
-/** Loop arrows. [one] swaps the loop for a "1" badge, matching REPEAT_MODE_ONE. */
+/** Simple "x" close mark for dismissing the search row. */
 @Composable
-fun RepeatGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 22, one: Boolean = false) {
+fun CloseGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 18) {
     Canvas(modifier.size(size.dp)) {
         val w = this.size.width
         val h = this.size.height
-        val stroke = w * 0.095f
-        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        val stroke = w * 0.11f
+        val inset = w * 0.24f
 
-        // Rounded rectangle loop, open at the top-right and bottom-left for the arrow heads.
-        val loop = Path().apply {
-            moveTo(w * 0.26f, h * 0.30f)
-            lineTo(w * 0.74f, h * 0.30f)
-            cubicTo(w * 0.84f, h * 0.30f, w * 0.88f, h * 0.38f, w * 0.88f, h * 0.48f)
-            lineTo(w * 0.88f, h * 0.56f)
-        }
-        drawPath(loop, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap))
-
-        val loop2 = Path().apply {
-            moveTo(w * 0.74f, h * 0.70f)
-            lineTo(w * 0.26f, h * 0.70f)
-            cubicTo(w * 0.16f, h * 0.70f, w * 0.12f, h * 0.62f, w * 0.12f, h * 0.52f)
-            lineTo(w * 0.12f, h * 0.44f)
-        }
-        drawPath(loop2, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap))
-
-        // Arrow heads: down at the right end, up at the left end.
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.80f, h * 0.44f)
-                lineTo(w * 0.88f, h * 0.58f)
-                lineTo(w * 0.96f, h * 0.44f)
-            },
-            tint,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap)
+        drawLine(
+            color = tint,
+            start = Offset(inset, inset),
+            end = Offset(w - inset, h - inset),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
         )
-        drawPath(
-            Path().apply {
-                moveTo(w * 0.04f, h * 0.56f)
-                lineTo(w * 0.12f, h * 0.42f)
-                lineTo(w * 0.20f, h * 0.56f)
-            },
-            tint,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = cap)
+        drawLine(
+            color = tint,
+            start = Offset(w - inset, inset),
+            end = Offset(inset, h - inset),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
         )
-
-        if (one) {
-            // Filled dot in the middle reads as "repeat one" at small sizes.
-            drawCircle(
-                color = tint,
-                radius = w * 0.10f,
-                center = Offset(w * 0.5f, h * 0.5f)
-            )
-        }
     }
 }

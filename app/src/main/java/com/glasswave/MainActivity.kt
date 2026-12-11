@@ -10,12 +10,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,25 +50,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.blur
 import com.glasswave.playback.NowPlayingState
-import com.glasswave.ui.screens.GlassSearchField
 import com.glasswave.ui.glass.SongArtwork
-import com.glasswave.ui.glass.SearchGlyph
-import com.glasswave.ui.glass.LiquidButton
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
-import com.glasswave.ui.theme.Mist
-import androidx.compose.foundation.layout.Row
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.AnimatedVisibility
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.glasswave.ui.theme.GlassWaveTheme
 import com.glasswave.ui.theme.Accent
@@ -99,7 +83,6 @@ private fun GlassWaveRoot() {
 
     var destination by remember { mutableStateOf(Destination.Library) }
     var showEq by remember { mutableStateOf(false) }
-    var searching by rememberSaveable { mutableStateOf(false) }
 
     val backdrop = rememberLayerBackdrop()
 
@@ -134,6 +117,7 @@ private fun GlassWaveRoot() {
                 quality = quality,
                 onScan = { ensurePermissionAndScan() },
                 onPlay = { tracks, index -> PlaybackActions.play(controller, tracks, index) },
+                onQueryChange = library::setQuery,
                 onOpenSettings = { destination = Destination.Settings },
                 onCreatePlaylist = { name -> library.createPlaylist(name) },
                 onAddToPlaylist = { playlistId, trackId ->
@@ -169,72 +153,22 @@ private fun GlassWaveRoot() {
         }
 
         if (destination == Destination.Library) {
-            // Bottom bar: mini player pill + a separate round search button. Search is here
-            // rather than in the header so it is reachable one-handed, and the floating input
-            // opens directly above both.
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .imePadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 22.dp)
             ) {
-                AnimatedVisibility(
-                    visible = searching,
-                    enter = fadeIn(animationSpec = tween(140)) + expandVertically(
-                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 620f),
-                        expandFrom = Alignment.Bottom
-                    ),
-                    exit = fadeOut(animationSpec = tween(110)) + shrinkVertically(
-                        animationSpec = spring(dampingRatio = 0.95f, stiffness = 700f),
-                        shrinkTowards = Alignment.Bottom
-                    )
-                ) {
-                    GlassSearchField(
-                        query = libraryState.query,
-                        onQueryChange = library::setQuery,
-                        backdrop = backdrop,
-                        quality = quality
-                    )
-                }
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val hasItem = nowPlaying.value.hasItem
-                    if (hasItem) {
-                        MiniPlayer(
-                            nowPlaying = nowPlaying,
-                            backdrop = backdrop,
-                            quality = quality,
-                            onExpand = { destination = Destination.NowPlaying },
-                            onTogglePlay = { togglePlay(controller) },
-                            onNext = { controller?.seekToNextMediaItem() },
-                            onSeek = { fraction ->
-                                val duration = controller?.duration ?: 0L
-                                if (duration > 0) controller?.seekTo((duration * fraction).toLong())
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-
-                    LiquidButton(
-                        backdrop = backdrop,
-                        quality = quality,
-                        size = 58.dp,
-                        onClick = {
-                            searching = !searching
-                            if (!searching) library.setQuery("")
-                        }
-                    ) {
-                        SearchGlyph(if (searching) Accent else Mist, size = 22)
-                    }
-                }
+                // Mini-player spans the full bottom width; search now lives beside the tabs.
+                MiniPlayer(
+                    nowPlaying = nowPlaying,
+                    backdrop = backdrop,
+                    quality = quality,
+                    onExpand = { destination = Destination.NowPlaying },
+                    onTogglePlay = { togglePlay(controller) },
+                    onNext = { controller?.seekToNextMediaItem() },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -283,7 +217,7 @@ private fun AppBackground(
     nowPlaying: State<NowPlayingState>,
     backdrop: LayerBackdrop
 ) {
-    val state = nowPlaying.value
+    val now = nowPlaying.value
 
     Box(
         Modifier
@@ -302,31 +236,27 @@ private fun AppBackground(
                 )
         )
 
-        if (state.hasItem) {
-            // The same composable the rows use, so a track without embedded art still fills
-            // the screen with its own gradient instead of leaving the glass over black.
-            // Blurred just enough that text stays readable and the lens still has structure.
+        if (now.hasItem) {
+            // Same SongArtwork as the player. Songs without an embedded cover get their
+            // deterministic colour tile, so the glass still has rich colour to refract.
             SongArtwork(
-                trackId = state.trackId,
-                uri = state.artworkUri,
-                label = state.title,
+                trackId = now.trackId,
+                uri = now.artworkUri,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(24.dp),
+                    .blur(64.dp),
                 contentScale = ContentScale.Crop,
-                maxPx = 512,
-                showNote = false
+                maxPx = 320
             )
-            // Scrim: legibility without washing the colour out - the colour is what the
-            // glass refracts.
+            // Scrims keep text readable over a bright cover.
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Ink.copy(alpha = 0.42f),
-                                Ink.copy(alpha = 0.74f)
+                                Ink.copy(alpha = 0.74f),
+                                Ink.copy(alpha = 0.88f)
                             )
                         )
                     )
@@ -340,7 +270,7 @@ private fun AppBackground(
                 .size(380.dp)
                 .background(
                     Brush.radialGradient(
-                        listOf(Accent.copy(alpha = if (state.hasItem) 0.18f else 0.45f), Color.Transparent)
+                        listOf(Accent.copy(alpha = if (!now.hasItem) 0.45f else 0.20f), Color.Transparent)
                     ),
                     CircleShape
                 )
@@ -351,7 +281,7 @@ private fun AppBackground(
                 .size(460.dp)
                 .background(
                     Brush.radialGradient(
-                        listOf(AccentDeep.copy(alpha = if (state.hasItem) 0.16f else 0.35f), Color.Transparent)
+                        listOf(AccentDeep.copy(alpha = if (!now.hasItem) 0.35f else 0.18f), Color.Transparent)
                     ),
                     CircleShape
                 )

@@ -129,34 +129,3 @@ fun Modifier.glassGesture(
         }
     }
 }
-
-/**
- * Press-only feedback for glass that should not move: tap, squash, spring back.
- *
- * Used by cards and buttons. Dragging is handled separately by [glassGesture], which is only
- * attached to things that genuinely follow the finger.
- */
-fun Modifier.glassPress(
-    state: GlassInteractionState,
-    onClick: (() -> Unit)? = null
-): Modifier = this.pointerInput(state, onClick) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        state.onDown()
-
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null) {
-                state.onUp()
-                break
-            }
-            if (change.changedToUp()) {
-                change.consume()
-                onClick?.invoke()
-                state.onUp()
-                break
-            }
-        }
-    }
-}

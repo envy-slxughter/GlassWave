@@ -1,6 +1,7 @@
 package com.glasswave.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -38,8 +39,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,12 +55,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.glasswave.data.AlbumGroup
@@ -69,11 +66,13 @@ import com.glasswave.data.ArtistGroup
 import com.glasswave.data.GlassQuality
 import com.glasswave.data.Track
 import com.glasswave.ui.LibraryState
-import com.glasswave.ui.glass.Artwork
 import com.glasswave.ui.glass.ChevronGlyph
+import com.glasswave.ui.glass.CloseGlyph
+import com.glasswave.ui.glass.GlassSearchField
 import com.glasswave.ui.glass.GlassTabBar
 import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.glass.SearchGlyph
+import com.glasswave.ui.glass.SongArtwork
 import com.glasswave.ui.glass.entrance
 import com.glasswave.ui.glass.liquidGlass
 import com.glasswave.ui.glass.pressScale
@@ -81,7 +80,6 @@ import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.Mist
 import com.glasswave.ui.theme.MistDim
 import com.kyant.backdrop.Backdrop
-import kotlinx.coroutines.delay
 
 /**
  * Library tab: which slice of the library is on screen.
@@ -103,6 +101,7 @@ fun LibraryScreen(
     quality: GlassQuality,
     onScan: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
+    onQueryChange: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onCreatePlaylist: (String) -> String?,
     onAddToPlaylist: (String, Long) -> Unit,
@@ -122,6 +121,9 @@ fun LibraryScreen(
     }
     var section by rememberSaveable { mutableStateOf(LibrarySection.Songs) }
     var openArtists by remember { mutableStateOf(emptySet<String>()) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
     LazyColumn(
         state = listState,
@@ -130,26 +132,68 @@ fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         item(key = "header", contentType = "header") {
-            // Title + settings only. Search lives at the bottom of the screen next to the
-            // mini player, so it stays reachable one-handed and the header stays clean.
             LibraryHeader(
                 songCount = state.tracks.size,
                 artistCount = state.artists.size,
-                backdrop = backdrop,
-                quality = quality,
                 onOpenSettings = onOpenSettings
             )
         }
 
         item(key = "tabs", contentType = "tabs") {
             Spacer(Modifier.height(12.dp))
-            GlassTabBar(
-                tabs = LibrarySection.entries.map { it.label },
-                selected = section.ordinal,
-                onSelect = { section = LibrarySection.entries[it] },
-                backdrop = backdrop,
-                quality = quality
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // The tab pill and the search field share this row. Swapping them keeps the
+                // controls at the top of the library instead of crowding the mini-player.
+                Crossfade(
+                    targetState = searchOpen,
+                    modifier = Modifier.weight(1f),
+                    animationSpec = tween(180),
+                    label = "librarySearchRow"
+                ) { open ->
+                    if (open) {
+                        GlassSearchField(
+                            query = state.query,
+                            onQueryChange = onQueryChange,
+                            backdrop = backdrop,
+                            quality = quality,
+                            focusRequester = searchFocus
+                        )
+                    } else {
+                        GlassTabBar(
+                            tabs = LibrarySection.entries.map { it.label },
+                            selected = section.ordinal,
+                            onSelect = { section = LibrarySection.entries[it] },
+                            backdrop = backdrop,
+                            quality = quality
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                // 44dp circular glass search/close toggle.
+                LiquidButton(
+                    backdrop = backdrop,
+                    quality = quality,
+                    size = 44.dp,
+                    onClick = {
+                        if (searchOpen) {
+                            onQueryChange("")
+                            searchOpen = false
+                            keyboard?.hide()
+                        } else {
+                            searchOpen = true
+                        }
+                    }
+                ) {
+                    if (searchOpen) {
+                        CloseGlyph(tint = Mist, size = 18)
+                    } else {
+                        SearchGlyph(tint = Mist, size = 18)
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
         }
 
@@ -294,13 +338,8 @@ fun LibraryScreen(
 private fun LibraryHeader(
     songCount: Int,
     artistCount: Int,
-    backdrop: Backdrop,
-    quality: GlassQuality,
     onOpenSettings: () -> Unit
 ) {
-    // Title on the left, a single round glass settings button on the right. Search is not
-    // here any more - it lives in the bottom bar next to the mini player. No pill around the
-    // title and no outline of any kind.
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -315,28 +354,41 @@ private fun LibraryHeader(
                 color = MistDim
             )
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LiquidButton(
-                backdrop = backdrop,
-                quality = quality,
-                size = 44.dp,
-                onClick = onOpenSettings
-            ) {
-                SettingsGlyph(tint = Mist)
-            }
+        IconCircle(onClick = onOpenSettings) {
+            SettingsGlyph(tint = MistDim)
         }
     }
 }
 
-/** Minimal two-slider "settings" mark. Bright by default so it is never invisible. */
+/** Circular icon button with the same press dip as list rows. */
+@Composable
+private fun IconCircle(
+    onClick: () -> Unit,
+    background: Color = Color.White.copy(alpha = 0.09f),
+    content: @Composable () -> Unit
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(background)
+            .pressScale(source, 0.9f)
+            .clickable(interactionSource = source, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+/** Minimal gear-ish indicator: two stacked sliders read as "settings" at this size. */
 @Composable
 private fun SettingsGlyph(tint: Color, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Canvas(modifier.size(18.dp)) {
+    androidx.compose.foundation.Canvas(modifier.size(16.dp)) {
         val w = size.width
         val h = size.height
-        val stroke = w * 0.12f
-        listOf(0.32f, 0.68f).forEachIndexed { index, y ->
+        val stroke = w * 0.11f
+        listOf(0.3f, 0.7f).forEachIndexed { index, y ->
             drawLine(
                 color = tint,
                 start = androidx.compose.ui.geometry.Offset(w * 0.1f, h * y),
@@ -345,11 +397,7 @@ private fun SettingsGlyph(tint: Color, modifier: Modifier = Modifier) {
                 cap = androidx.compose.ui.graphics.StrokeCap.Round
             )
             val knobX = if (index == 0) w * 0.62f else w * 0.38f
-            drawCircle(
-                color = tint,
-                radius = stroke * 1.4f,
-                center = androidx.compose.ui.geometry.Offset(knobX, h * y)
-            )
+            drawCircle(color = tint, radius = stroke * 1.35f, center = androidx.compose.ui.geometry.Offset(knobX, h * y))
         }
     }
 }
@@ -362,82 +410,6 @@ private fun SectionLabel(text: String) {
         color = MistDim,
         modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp)
     )
-}
-
-/**
- * Floating glass search input.
- *
- * Lives above the bottom bar (mini player + search button) rather than under the title, so
- * the library header keeps just the title and the settings button. Public because MainActivity
- * owns the open/closed state for the whole bottom area.
- */
-@Composable
-fun GlassSearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    backdrop: Backdrop,
-    quality: GlassQuality,
-    modifier: Modifier = Modifier,
-    autoFocus: Boolean = true
-) {
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(Unit) {
-        if (autoFocus) {
-            // One frame of slack so the field is attached before focus is requested.
-            delay(120)
-            runCatching { focusRequester.requestFocus() }
-            keyboard?.show()
-        }
-    }
-
-    Row(
-        modifier
-            .fillMaxWidth()
-            .liquidGlass(backdrop, quality, RoundedCornerShape(18.dp), radius = 18.dp)
-            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SearchGlyph(if (query.isEmpty()) MistDim else Accent, size = 18)
-        Spacer(Modifier.width(10.dp))
-        Box(
-            Modifier
-                .weight(1f)
-                .padding(vertical = 12.dp)
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    "Artists, songs, albums",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MistDim
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Mist),
-                cursorBrush = SolidColor(Accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() })
-            )
-        }
-        if (query.isNotEmpty()) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onQueryChange("") },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("×", style = MaterialTheme.typography.titleMedium, color = MistDim)
-            }
-        }
-    }
 }
 
 /** One song. Uses a cheap pressed highlight instead of a per-row glass shader. */
@@ -474,10 +446,9 @@ private fun SongRow(
             .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Artwork(
+        SongArtwork(
             trackId = track.id,
             uri = track.artworkUri,
-            label = track.title,
             modifier = Modifier
                 .size(if (compact) 38.dp else 50.dp)
                 .clip(RoundedCornerShape(if (compact) 9.dp else 11.dp)),
@@ -536,10 +507,9 @@ private fun ArtistBlock(
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Artwork(
+            SongArtwork(
                 trackId = artist.tracks.firstOrNull()?.id,
                 uri = artist.artworkUri,
-                label = artist.name,
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape),
@@ -607,10 +577,9 @@ private fun AlbumTile(
             .clickable(interactionSource = source, indication = null, onClick = onClick)
             .padding(4.dp)
     ) {
-        Artwork(
+        SongArtwork(
             trackId = album.tracks.firstOrNull()?.id,
             uri = album.artworkUri,
-            label = album.name,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
@@ -795,10 +764,9 @@ private fun PlaylistBlock(
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Artwork(
+            SongArtwork(
                 trackId = item.tracks.firstOrNull()?.id,
                 uri = item.tracks.firstOrNull()?.artworkUri,
-                label = item.playlist.name,
                 modifier = Modifier
                     .size(50.dp)
                     .clip(RoundedCornerShape(11.dp)),
@@ -834,23 +802,14 @@ private fun PlaylistBlock(
             ) + fadeOut(animationSpec = tween(120))
         ) {
             Column(Modifier.padding(start = 14.dp)) {
-                if (item.tracks.isEmpty()) {
-                    Text(
-                        "No songs yet. Long-press a song to add it here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistDim,
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
+                item.tracks.forEachIndexed { trackIndex, track ->
+                    SongRow(
+                        track = track,
+                        index = 0,
+                        animateEntrance = false,
+                        compact = true,
+                        onClick = { onPlay(item.tracks, trackIndex) }
                     )
-                } else {
-                    item.tracks.forEachIndexed { trackIndex, track ->
-                        SongRow(
-                            track = track,
-                            index = 0,
-                            animateEntrance = false,
-                            compact = true,
-                            onClick = { onPlay(item.tracks, trackIndex) }
-                        )
-                    }
                 }
             }
         }

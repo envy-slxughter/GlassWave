@@ -24,9 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.glasswave.data.GlassQuality
-import com.glasswave.ui.glass.ChevronGlyph
 import com.glasswave.ui.glass.GlassCard
-import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.Mist
 import com.glasswave.ui.theme.MistDim
@@ -45,24 +43,25 @@ fun SettingsScreen(
         modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 40.dp),
+.padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // The old top bar/pill is gone. A single round glass chevron goes back, so there is
-        // no handle-like bar across the top of the screen.
-        LiquidButton(
-            backdrop = backdrop,
-            quality = quality,
-            size = 40.dp,
-            onClick = onBack
-        ) {
-            ChevronGlyph(tint = Mist, size = 18)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = 0.08f))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
+            ) {
+                Text("Back", color = Mist, style = MaterialTheme.typography.labelSmall)
+            }
         }
         Text("Settings", style = MaterialTheme.typography.displaySmall, color = Mist)
 
         // Each option re-renders the very same glass surfaces with a smaller shader budget.
 
-        GlassCard(backdrop, quality, Modifier.fillMaxWidth()) {
+        GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {
             Column {
                 Text("Glass rendering", style = MaterialTheme.typography.titleMedium, color = Mist)
                 Spacer(Modifier.height(4.dp))
@@ -93,7 +92,7 @@ fun SettingsScreen(
             }
         }
 
-        GlassCard(backdrop, quality, Modifier.fillMaxWidth()) {
+        GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {
             Column {
                 Text("Library", style = MaterialTheme.typography.titleMedium, color = Mist)
                 Spacer(Modifier.height(10.dp))

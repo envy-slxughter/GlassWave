@@ -37,7 +37,9 @@ fun LiquidSlider(
     backdrop: Backdrop,
     quality: GlassQuality,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    blurDp: androidx.compose.ui.unit.Dp? = null,
+    rim: Boolean = true
 ) {
     val fraction = value.coerceIn(0f, 1f)
     val currentOnChange by rememberUpdatedState(onValueChange)
@@ -82,7 +84,14 @@ fun LiquidSlider(
                     y = 0
                 ) }
                 .size(thumb)
-                .liquidGlass(backdrop, quality, RoundedCornerShape(percent = 50), radius = 8.dp)
+                .liquidGlass(
+                    backdrop,
+                    quality,
+                    RoundedCornerShape(percent = 50),
+                    radius = 8.dp,
+                    blurDp = blurDp,
+                    rim = rim
+                )
         )
 
         Box(
