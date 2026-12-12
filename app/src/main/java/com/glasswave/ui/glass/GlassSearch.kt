@@ -1,14 +1,19 @@
 package com.glasswave.ui.glass
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,8 +32,10 @@ import com.glasswave.ui.theme.MistDim
 import com.kyant.backdrop.Backdrop
 
 /**
- * Floating glass search bar shown in the library's tab row. Matches the tab pill's height so
- * swapping between the tab bar and the field does not make the row jump.
+ * Floating glass search field used in the library's tab row.
+ *
+ * Fixed at 54dp so it matches the circular action button beside it exactly. The leading
+ * back arrow (when [onBack] is provided) leaves search, mirroring the Android back gesture.
  */
 @Composable
 fun GlassSearchField(
@@ -38,6 +45,7 @@ fun GlassSearchField(
     quality: GlassQuality,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
+    onBack: (() -> Unit)? = null,
     placeholder: String = "Artists, songs, albums"
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -51,17 +59,33 @@ fun GlassSearchField(
     Row(
         modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(48.dp)
             .liquidGlass(
                 backdrop,
                 quality,
                 RoundedCornerShape(percent = 50),
                 radius = 18.dp
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SearchGlyph(MistDim, size = 20)
+        if (onBack != null) {
+            Box(
+                Modifier
+                    .size(24.dp)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Exit search",
+                    tint = MistDim,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        } else {
+            SearchGlyph(MistDim, size = 20)
+        }
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) {

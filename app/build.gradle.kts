@@ -38,6 +38,8 @@ android {
 
     buildFeatures {
         compose = true
+        // WelcomeScreen shows the app version from BuildConfig.VERSION_NAME.
+        buildConfig = true
     }
 
     packaging {
@@ -60,6 +62,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics:1.13.0")
     implementation("androidx.compose.foundation:foundation:1.13.0")
     implementation("androidx.compose.material3:material3:1.5.0")
+    // Rounded/auto-mirrored icons (ArrowBack, Favorite, Close). Core only: no extended set.
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.compose.ui:ui-tooling-preview:1.13.0")
     debugImplementation("androidx.compose.ui:ui-tooling:1.13.0")
 
@@ -69,4 +73,9 @@ dependencies {
     // Media3: ExoPlayer + MediaSessionService (background playback + media notification)
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
+    // PlayerView for the custom video background (no controller shown)
+    implementation("androidx.media3:media3-ui:1.11.1")
+
+    // Image loading for the custom photo background
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }

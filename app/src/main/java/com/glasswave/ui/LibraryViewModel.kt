@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.glasswave.data.AlbumGroup
 import com.glasswave.data.ArtistGroup
 import com.glasswave.data.MusicRepository
+import com.glasswave.data.LikedSongsStore
 import com.glasswave.data.Playlist
 import com.glasswave.data.PlaylistStore
 import com.glasswave.data.Track
@@ -24,7 +25,8 @@ data class LibraryState(
     val query: String = "",
     val scanned: Boolean = false,
     val error: String? = null,
-    val playlists: List<Playlist> = emptyList()
+    val playlists: List<Playlist> = emptyList(),
+    val likedSongIds: Set<Long> = emptySet()
 ) {
     /**
      * Search results, computed once when the state is built.
@@ -50,6 +52,9 @@ data class LibraryState(
     val artists: List<ArtistGroup> = visibleTracks.groupByArtist()
     val albums: List<AlbumGroup> = visibleTracks.groupByAlbum()
 
+    /** Every liked song, in library order, for the built-in Liked Songs playlist. */
+    val likedTracks: List<Track> = tracks.filter { it.id in likedSongIds }
+
     /**
      * Playlists resolved to actual tracks. Empty playlists are kept: a playlist created
      * from the Playlists tab starts with no songs, and previously it was filtered out
@@ -74,14 +79,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repository = MusicRepository(app)
     private val playlistStore = PlaylistStore(app)
+    private val likedStore = LikedSongsStore(app)
     private val _state = MutableStateFlow(LibraryState())
     val state: StateFlow<LibraryState> = _state.asStateFlow()
 
     init {
-        // Saved playlists should show up before any scan finishes.
+        // Saved playlists and likes should show up before any scan finishes.
         viewModelScope.launch {
             val stored = withContext(Dispatchers.IO) { playlistStore.load() }
             _state.value = _state.value.copy(playlists = stored)
+        }
+        viewModelScope.launch {
+            val liked = withContext(Dispatchers.IO) { likedStore.load() }
+            _state.value = _state.value.copy(likedSongIds = liked)
         }
     }
 
@@ -102,6 +112,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun setQuery(query: String) {
         if (query == _state.value.query) return
         _state.value = _state.value.copy(query = query)
+    }
+
+    // ---- likes -----------------------------------------------------------
+
+    /** Immediately flips the heart, then persists the new set off-thread. */
+    fun toggleLike(trackId: Long) {
+        val current = _state.value.likedSongIds
+        val next = if (trackId in current) current - trackId else current + trackId
+        _state.value = _state.value.copy(likedSongIds = next)
+        viewModelScope.launch(Dispatchers.IO) { likedStore.save(next) }
     }
 
     // ---- playlists -------------------------------------------------------

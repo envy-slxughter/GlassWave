@@ -1,47 +1,94 @@
-package com.glasswave.ui.glass
+﻿package com.glasswave.ui.glass
 
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.glasswave.data.GlassQuality
+import com.glasswave.ui.theme.GlassTheme
+import com.glasswave.ui.theme.Mist
+import com.glasswave.ui.theme.MistDim
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
- * The optical stack for a Liquid Glass surface.
+ * The active rendering preset for the whole composition.
  *
- * Six layers, in the order a real pane of glass builds them:
+ * Surfaces that do not receive an explicit [GlassQuality] parameter read this, so toggling
+ * the preset in Settings or the welcome screen updates every pane at once.
+ */
+val LocalGlassQuality = staticCompositionLocalOf { GlassQuality.HIGH }
+
+/**
+ * The optical stack for a Liquid Glass surface, in three tiers:
  *
- *  1. **Frost** - a generous blur. A thin blur just looks like a dirty window.
- *  2. **Refraction** - the lens bends the content behind the rim, and on FULL quality
- *     splits colour at the edge (chromatic aberration), which is the detail that reads
- *     as "glass" rather than "translucent rectangle".
- *  3. **Deformation** - pressed or dragged panes scale and smear the sampled content.
- *  4. **Body tint** - a cool, very faint wash so the pane has substance.
- *  5. **Light** - a moving sheen plus a static top-left gleam, offset by the drag vector.
- *  6. **Edge** - an inner shadow for thickness and a rim stroke that is bright at the top
- *     and fades toward the bottom, because light comes from above.
+ *  - **LOW** - no backdrop sampling at all. A clean 10% white frost with a specular top
+ *    edge: cheap enough for old GPUs, still unmistakably glass.
+ *  - **MID** - vibrancy, a 2dp blur and a shallow, non-chromatic lens. Balanced.
+ *  - **HIGH** - the full iOS 26 lens: vibrancy, 3dp blur, deep refraction with depth and
+ *    chromatic split, plus the jelly press-stretch transform driven by [GlassInteractionState].
  */
 @Composable
 fun Modifier.liquidGlass(
@@ -54,23 +101,47 @@ fun Modifier.liquidGlass(
     // Override the frost amount. Controls over album art use a very low blur so the
     // artwork stays legible instead of dissolving into a grey smear.
     blurDp: Dp? = null,
+    // Per-surface lens overrides (the mini-player uses a slightly shallower lens than the
+    // transport pill) and an optional flat surface tint.
+    lensHeight: Dp? = null,
+    lensAmount: Dp? = null,
+    surfaceTint: Color? = null,
     // Kept for call-site compatibility. Outlines/rims are intentionally not drawn any
     // more: the lens and Highlight.Default shape the edge on their own.
     @Suppress("UNUSED_PARAMETER") rim: Boolean = true
 ): Modifier {
-    // Degraded path: no backdrop sampling at all. Still translucent, just cheap.
-    if (quality == GlassQuality.OFF) {
+    // AGSL (and therefore lens()) needs Android 13. On older releases the glass falls back
+    // to frost + blur only: HIGH becomes LOW and MID drops the lens but keeps its blur.
+    val supportsLiquidLens = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val effectiveQuality = if (!supportsLiquidLens && quality == GlassQuality.HIGH) {
+        GlassQuality.LOW
+    } else {
+        quality
+    }
+
+    // LOW: skip the shader entirely. On this tier the frosted surface must be opaque
+    // enough that foreground text never bleeds through (mini-player over a song list,
+    // EQ sheet over the player), so it gets a solid-ish fill and one specular border.
+    if (effectiveQuality == GlassQuality.LOW) {
+        val dark = GlassTheme.isDark
         return this
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.15f),
-                        Color.White.copy(alpha = 0.06f)
-                    )
-                )
+                if (dark) {
+                    Color(0xFF1C1C1E).copy(alpha = 0.88f)
+                } else {
+                    Color(0xFFFFFFFF).copy(alpha = 0.90f)
+                }
             )
-            .background(Color(0xFF12141C).copy(alpha = 0.86f))
+            .border(
+                width = 1.dp,
+                color = if (dark) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color.Black.copy(alpha = 0.10f)
+                },
+                shape = shape
+            )
     }
 
     val press: Float = interaction?.pressProgress ?: 0f
@@ -78,14 +149,22 @@ fun Modifier.liquidGlass(
     val dragMag: Float = interaction?.dragMagnitude ?: 0f
     val scale: Float = interaction?.scaleFactor ?: 1f
 
-    // Low frost: the colour behind the pane stays legible instead of dissolving into grey.
-    // The depth now comes from the strong lens below, not from a heavy blur.
-    val blurRadius: Dp = blurDp ?: 4.dp
+    val high = effectiveQuality == GlassQuality.HIGH
 
-    // Strong refraction, fixed for every pane: bend a deep slice of the backdrop at the edge
-    // and split it into colour, which is what actually reads as curved liquid glass.
-    val refractionHeight = 24.dp
-    val refractionAmount = 56.dp
+    // HIGH gets the full-depth lens; MID a shallower one without depth or chromatic split.
+    val blurRadius: Dp = blurDp ?: if (high) 3.dp else 2.dp
+    // On light backgrounds a strong lens smears a dark rim around the pill, so refraction
+    // is deliberately softer there and the chromatic split is dropped.
+    val refractionHeight: Dp = lensHeight ?: if (GlassTheme.isDark) {
+        if (high) 24.dp else 14.dp
+    } else {
+        10.dp
+    }
+    val refractionAmount: Dp = lensAmount ?: if (GlassTheme.isDark) {
+        if (high) 56.dp else 32.dp
+    } else {
+        22.dp
+    }
 
     return this.drawBackdrop(
         backdrop = backdrop,
@@ -93,14 +172,19 @@ fun Modifier.liquidGlass(
         effects = {
             vibrancy()
             blur(blurRadius.toPx())
-            lens(
-                refractionHeight.toPx(),
-                refractionAmount.toPx(),
-                depthEffect = true,
-                chromaticAberration = true
-            )
+            // Never call the AGSL lens below Android 13.
+            if (supportsLiquidLens) {
+                lens(
+                    refractionHeight.toPx(),
+                    refractionAmount.toPx(),
+                    depthEffect = high,
+                    chromaticAberration = high && GlassTheme.isDark
+                )
+            }
         },
         layerBlock = {
+            // Jelly physics: the pane stretches along the drag and squashes while pressed,
+            // then springs back when the finger lifts.
             val stretch = 1f + 0.07f * dragMag + 0.025f * press
             val squash = 1f - 0.05f * dragMag - 0.012f * press
             scaleX = scale * stretch
@@ -120,17 +204,25 @@ fun Modifier.liquidGlass(
             )
         },
         onDrawSurface = {
-            // Bright specular wash: stronger at the top, softer at the bottom. This is the
-            // sheen on the face of a real pane - no dark grey/navy body fill, so the album
-            // art keeps refracting vividly across the whole surface.
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.14f),
-                        Color.White.copy(alpha = 0.04f)
+            if (surfaceTint != null) {
+                drawRect(surfaceTint)
+            } else {
+                // Bright specular wash: stronger at the top, softer at the bottom. In light
+                // mode it is a milky white sheen instead.
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(GlassTheme.washTop, GlassTheme.washBottom)
                     )
                 )
-            )
+            }
+            if (!GlassTheme.isDark) {
+                // Crisp white edge instead of a dark rim on light backgrounds.
+                drawOutline(
+                    outline = shape.createOutline(size, layoutDirection, this),
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
         }
     )
 }
@@ -233,4 +325,415 @@ fun TransportPill(
         contentAlignment = Alignment.Center,
         content = content
     )
+}
+
+/**
+ * Dual-layer sliding magnifier tab bar.
+ *
+ * The outer pill is frosted glass over the content layer. The labels are recorded into
+ * their own [LayerBackdrop]; the sliding droplet samples both layers combined with **no
+ * blur**, so the text under it stays sharp and is magnified by the lens instead of being
+ * smeared. The droplet is wider than one slot and protrudes above/below the track like a
+ * water bead. Drag it or tap a tab: it tracks the finger, puffs while touched, and springs
+ * to the nearest tab on release.
+ */
+@Composable
+fun LiquidGlassTabBar(
+    tabs: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    if (tabs.isEmpty()) return
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val tabsBackdrop = rememberLayerBackdrop()
+    // Labels + the content behind them, sampled together by the droplet.
+    val magnifiedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
+    val safeSelected = selected.coerceIn(0, tabs.lastIndex)
+    val supportsLiquidLens = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            // The droplet is taller than the track, so nothing here may clip it.
+            .graphicsLayer { clip = false }
+    ) {
+        val barWidthPx = with(density) { maxWidth.toPx() }
+        val tabWidthPx = barWidthPx / tabs.size
+        val maxLeftPx = tabWidthPx * tabs.lastIndex
+
+        val lensX = remember { Animatable(safeSelected * tabWidthPx) }
+        var pressed by remember { mutableStateOf(false) }
+        var dragging by remember { mutableStateOf(false) }
+        val dropletActive = pressed || dragging
+
+        // Rest width is one slot minus a small gutter so labels never bleed into their
+        // neighbours; it only grows slightly while touched.
+        val dropletWidthPx by animateFloatAsState(
+            targetValue = if (dropletActive) {
+                tabWidthPx * 1.06f
+            } else {
+                tabWidthPx - with(density) { 6.dp.toPx() }
+            },
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 340f),
+            label = "dropletWidth"
+        )
+        val dropletWidth = with(density) { dropletWidthPx.toDp() }
+        // 42dp inside the 48dp track, bulging to 56dp (4dp above and below) while touched.
+        val dropletHeight by animateDpAsState(
+            targetValue = if (dropletActive) 56.dp else 42.dp,
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = 340f),
+            label = "dropletHeight"
+        )
+
+        LaunchedEffect(safeSelected, tabWidthPx) {
+            if (!dragging) {
+                lensX.animateTo(safeSelected * tabWidthPx, spring(0.65f, 350f))
+            }
+        }
+
+        // Outer frosted pill.
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(16.dp.toPx())
+                        if (supportsLiquidLens) lens(10.dp.toPx(), 20.dp.toPx())
+                    },
+                    highlight = { Highlight.Default },
+                    onDrawSurface = {
+                        drawRect(
+                            if (GlassTheme.isDark) {
+                                Color.White.copy(alpha = 0.08f)
+                            } else {
+                                Color.White.copy(alpha = 0.55f)
+                            }
+                        )
+                    }
+                )
+        )
+
+        // Tab labels live ONLY here, inside their own recorded layer: the droplet below
+        // samples this layer with no duplicate Row drawn on top, so the lens magnifies a
+        // single set of labels instead of ghosting two copies.
+        Box(
+            Modifier
+                .matchParentSize()
+                .layerBackdrop(tabsBackdrop)
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                tabs.forEachIndexed { index, label ->
+                    // Highlight follows the pill smoothly: proximity is 1 when the lens is
+                    // centred on this tab and 0 a full tab away.
+                    val proximity = (
+                        1f - abs(lensX.value - index * tabWidthPx) / tabWidthPx
+                    ).coerceIn(0f, 1f)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style = if (compact) {
+                                MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)
+                            } else {
+                                MaterialTheme.typography.labelSmall
+                            },
+                            color = lerp(MistDim, Mist, proximity),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sliding magnifying droplet: no blur, strong lens, wider and taller than the track.
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .offset {
+                    IntOffset(
+                        (lensX.value + tabWidthPx / 2f - dropletWidthPx / 2f)
+                            .coerceIn(0f, barWidthPx - dropletWidthPx)
+                            .roundToInt(),
+                        0
+                    )
+                }
+                .width(dropletWidth)
+                .height(dropletHeight)
+                .graphicsLayer {
+                    clip = false
+                }
+                .drawBackdrop(
+                    backdrop = magnifiedBackdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        if (supportsLiquidLens) {
+                            when (quality) {
+                                GlassQuality.HIGH -> lens(
+                                    refractionHeight = 12.dp.toPx(),
+                                    refractionAmount = 26.dp.toPx(),
+                                    depthEffect = true,
+                                    chromaticAberration = true
+                                )
+                                GlassQuality.MID -> lens(
+                                    refractionHeight = 8.dp.toPx(),
+                                    refractionAmount = 16.dp.toPx(),
+                                    depthEffect = false,
+                                    chromaticAberration = false
+                                )
+                                GlassQuality.LOW -> Unit
+                            }
+                        }
+                    },
+                    highlight = { Highlight.Default },
+                    onDrawSurface = {
+                        drawRect(
+                            if (GlassTheme.isDark) {
+                                Color.White.copy(alpha = 0.14f)
+                            } else {
+                                Color.White.copy(alpha = 0.65f)
+                            }
+                        )
+                    }
+                )
+        )
+
+        // One gesture surface: tap a tab, or drag the droplet across the labels.
+        Box(
+            Modifier
+                .matchParentSize()
+                .pointerInput(tabs.size, tabWidthPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        pressed = true
+                        var dragStarted = false
+                        var travelX = 0f
+                        var travelY = 0f
+                        val grabDx = down.position.x - lensX.value
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                pressed = false
+                                dragging = false
+                                break
+                            }
+                            if (change.changedToUp()) {
+                                change.consume()
+                                pressed = false
+                                dragging = false
+                                val target = if (dragStarted) {
+                                    (lensX.value / tabWidthPx).roundToInt()
+                                        .coerceIn(0, tabs.lastIndex)
+                                } else {
+                                    (change.position.x / tabWidthPx).toInt()
+                                        .coerceIn(0, tabs.lastIndex)
+                                }
+                                onSelect(target)
+                                scope.launch {
+                                    lensX.animateTo(
+                                        target * tabWidthPx,
+                                        spring(dampingRatio = 0.65f, stiffness = 350f)
+                                    )
+                                }
+                                break
+                            }
+
+                            val delta = change.positionChange()
+                            if (delta == Offset.Zero) continue
+
+                            if (!dragStarted) {
+                                travelX += delta.x
+                                travelY += delta.y
+                                // Claim only a clearly horizontal gesture so a vertical
+                                // scroll that starts on the bar still reaches the list.
+                                if (abs(travelX) > viewConfiguration.touchSlop &&
+                                    abs(travelX) > abs(travelY)
+                                ) {
+                                    dragStarted = true
+                                    dragging = true
+                                } else {
+                                    continue
+                                }
+                            }
+
+                            change.consume()
+                            val next = (change.position.x - grabDx).coerceIn(0f, maxLeftPx)
+                            scope.launch { lensX.snapTo(next) }
+                        }
+                    }
+                }
+        )
+    }
+}
+
+/**
+ * Liquid-glass switch.
+ *
+ * The track is recorded into its own [LayerBackdrop]; the oversized thumb samples that
+ * layer with a lens, so the green track edge genuinely bends through the clear droplet
+ * when ON, and it reads as a crisp white glass pill when OFF. LOW (or pre-API 33) falls
+ * back to a plain white capsule with a soft shadow.
+ */
+@Composable
+fun LiquidGlassSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val quality = LocalGlassQuality.current
+    val scope = rememberCoroutineScope()
+    val trackBackdrop = rememberLayerBackdrop()
+    val trackWidth = 54.dp
+    val trackHeight = 30.dp
+    val thumbWidth = 36.dp
+    val thumbHeight = 24.dp
+    val inset = 3.dp
+
+    val thumbOffset = remember { Animatable(if (checked) 1f else 0f) }
+    var pressed by remember { mutableStateOf(false) }
+    val thumbScale by animateFloatAsState(
+        targetValue = if (pressed) 1.1f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 700f),
+        label = "switchThumbScale"
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) {
+            Color(0xFF34C759)
+        } else if (GlassTheme.isDark) {
+            Color.White.copy(alpha = 0.18f)
+        } else {
+            Color.Black.copy(alpha = 0.12f)
+        },
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        label = "switchTrackColor"
+    )
+    val supportsLiquidLens = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    LaunchedEffect(checked) {
+        thumbOffset.animateTo(
+            if (checked) 1f else 0f,
+            spring(dampingRatio = 0.65f, stiffness = 350f)
+        )
+    }
+
+    Box(
+        modifier
+            .size(trackWidth, trackHeight)
+            .pointerInput(checked, trackWidth, thumbWidth) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    var dragged = false
+                    var travel = 0f
+                    val trackPx = trackWidth.toPx()
+                    val thumbPx = thumbWidth.toPx()
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            pressed = false
+                            break
+                        }
+                        if (change.changedToUp()) {
+                            change.consume()
+                            pressed = false
+                            val target = if (dragged) thumbOffset.value > 0.5f else !checked
+                            onCheckedChange(target)
+                            scope.launch {
+                                thumbOffset.animateTo(
+                                    if (target) 1f else 0f,
+                                    spring(dampingRatio = 0.65f, stiffness = 350f)
+                                )
+                            }
+                            break
+                        }
+                        val delta = change.positionChange()
+                        if (!dragged) {
+                            travel += delta.x
+                            if (abs(travel) > viewConfiguration.touchSlop) {
+                                dragged = true
+                            } else {
+                                continue
+                            }
+                        }
+                        change.consume()
+                        val fraction = (
+                            (change.position.x - thumbPx / 2f) / (trackPx - thumbPx)
+                        ).coerceIn(0f, 1f)
+                        scope.launch { thumbOffset.snapTo(fraction) }
+                    }
+                }
+            }
+    ) {
+        // The track is the only thing recorded in this layer, so the thumb's lens sees
+        // the coloured capsule (and its edge) and nothing else.
+        Box(
+            Modifier
+                .matchParentSize()
+                .layerBackdrop(trackBackdrop)
+                .clip(CircleShape)
+                .background(trackColor)
+        )
+
+        val thumb = Modifier
+            .align(Alignment.CenterStart)
+            .offset {
+                IntOffset(
+                    (inset + (trackWidth - thumbWidth - inset * 2) * thumbOffset.value)
+                        .roundToPx(),
+                    0
+                )
+            }
+            .size(thumbWidth, thumbHeight)
+            .graphicsLayer {
+                scaleX = thumbScale
+                scaleY = thumbScale
+            }
+
+        if (!supportsLiquidLens || quality == GlassQuality.LOW) {
+            // Crisp white capsule with a soft shadow.
+            Box(
+                thumb
+                    .shadow(4.dp, CircleShape)
+                    .background(Color.White, CircleShape)
+            )
+        } else {
+            Box(
+                thumb.drawBackdrop(
+                    backdrop = trackBackdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        lens(
+                            refractionHeight = 8.dp.toPx(),
+                            refractionAmount = 20.dp.toPx(),
+                            depthEffect = true,
+                            chromaticAberration = quality == GlassQuality.HIGH
+                        )
+                    },
+                    highlight = { Highlight.Default },
+                    shadow = {
+                        Shadow(radius = 4.dp, color = Color.Black.copy(alpha = 0.22f))
+                    },
+                    onDrawSurface = {
+                        drawRect(Color.White.copy(alpha = if (checked) 0.16f else 0.78f))
+                    }
+                )
+            )
+        }
+    }
 }

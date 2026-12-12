@@ -287,3 +287,87 @@ fun CloseGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 18) {
         )
     }
 }
+
+/** Four corner brackets: enter fullscreen, or collapse arrows when [exit] is true. */
+@Composable
+fun FullscreenGlyph(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Int = 18,
+    exit: Boolean = false
+) {
+    Canvas(modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.10f
+        val inset = w * 0.18f
+        val arm = w * 0.24f
+        // Exit pulls the bracket inward: the corner sits closer to the centre.
+        val shift = if (exit) arm * 0.45f else 0f
+        val corners = listOf(
+            Triple(inset + shift, inset + shift, Pair(1f, 1f)),
+            Triple(w - inset - shift, inset + shift, Pair(-1f, 1f)),
+            Triple(inset + shift, h - inset - shift, Pair(1f, -1f)),
+            Triple(w - inset - shift, h - inset - shift, Pair(-1f, -1f))
+        )
+        corners.forEach { (x, y, dir) ->
+            val (dx, dy) = dir
+            drawLine(
+                color = tint,
+                start = Offset(x, y),
+                end = Offset(x + arm * dx, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = Offset(x, y),
+                end = Offset(x, y + arm * dy),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** Phone outline with a rotation arrow, for the orientation toggle. */
+@Composable
+fun ScreenRotationGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 18) {
+    Canvas(modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.09f
+
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.34f, h * 0.16f),
+            size = androidx.compose.ui.geometry.Size(w * 0.32f, h * 0.58f),
+            cornerRadius = CornerRadius(w * 0.08f),
+            style = Stroke(width = stroke)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 120f,
+            sweepAngle = 210f,
+            useCenter = false,
+            topLeft = Offset(w * 0.16f, h * 0.20f),
+            size = androidx.compose.ui.geometry.Size(w * 0.50f, h * 0.50f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        // Arrow head at the end of the arc.
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.20f, h * 0.55f),
+            end = Offset(w * 0.16f, h * 0.38f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.16f, h * 0.38f),
+            end = Offset(w * 0.32f, h * 0.42f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}

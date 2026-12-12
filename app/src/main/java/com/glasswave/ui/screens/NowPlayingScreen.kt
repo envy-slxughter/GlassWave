@@ -1,36 +1,72 @@
 package com.glasswave.ui.screens
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,23 +77,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.glasswave.data.BackgroundMode
 import com.glasswave.data.GlassQuality
+import com.glasswave.data.Track
 import com.glasswave.playback.NowPlayingState
+import com.glasswave.playback.QueueEntry
+import com.glasswave.playback.QueueState
 import com.glasswave.ui.glass.ChevronGlyph
+import com.glasswave.ui.glass.FullscreenGlyph
+import com.glasswave.ui.glass.ScreenRotationGlyph
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.glass.RepeatGlyph
@@ -65,7 +120,11 @@ import com.glasswave.ui.glass.ShuffleGlyph
 import com.glasswave.ui.glass.SongArtwork
 import com.glasswave.ui.glass.TransportGlyph
 import com.glasswave.ui.glass.TransportPill
+import com.glasswave.ui.glass.glassGesture
+import com.glasswave.ui.glass.liquidGlass
+import com.glasswave.ui.glass.rememberGlassInteraction
 import com.glasswave.ui.theme.Accent
+import com.glasswave.ui.theme.GlassTheme
 import com.glasswave.ui.theme.Ink
 import com.glasswave.ui.theme.Mist
 import com.glasswave.ui.theme.MistDim
@@ -73,6 +132,8 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -80,22 +141,77 @@ fun NowPlayingScreen(
     nowPlaying: State<NowPlayingState>,
     backdrop: Backdrop,
     quality: GlassQuality,
+    positionMs: State<Long>,
+    backgroundMode: BackgroundMode,
+    doubleTapSeekEnabled: Boolean,
+    onSeekTo: (Long) -> Unit,
+    likedSongIds: Set<Long>,
+    onToggleLike: (Long) -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSeek: (Float) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
-    onOpenEq: () -> Unit,
+    onToggleRepeatOne: () -> Unit,
+    queueOpen: Boolean,
+    onOpenQueue: () -> Unit,
+    player: Player?,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by nowPlaying
+    // Instant icon: optimistic on tap, reconciled by the playWhenReady listener.
+    var optimisticPlaying by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.playWhenReady) { optimisticPlaying = null }
+    val playing = optimisticPlaying ?: state.playWhenReady
+
+    // Slide the sheet in with a graphicsLayer translation (no layout offset changes).
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val enterOffset by animateDpAsState(
+        targetValue = if (appeared) 0.dp else 26.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+        label = "sheetEnter"
+    )
     val scope = rememberCoroutineScope()
     // Plain float state for the live drag (updated synchronously, no per-event coroutines),
     // animated back to zero with `animate` when the drag is released.
     var swipeOffset by remember { mutableFloatStateOf(0f) }
     val collapseThreshold = with(LocalDensity.current) { 85.dp.toPx() }
+
+    // Video-only chrome: fullscreen mode and manual orientation.
+    val activity = LocalContext.current as? Activity
+    var isVideoFullscreen by remember { mutableStateOf(false) }
+    var landscape by remember {
+        mutableStateOf(
+            activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
+        )
+    }
+
+    if (isVideoFullscreen && state.isVideo) {
+        VideoFullscreen(
+            title = state.title,
+            player = player,
+            positionMs = positionMs,
+            durationMs = state.durationMs,
+            isPlaying = playing,
+            repeatMode = state.repeatMode,
+            onSeek = onSeek,
+            onSeekTo = onSeekTo,
+            onTogglePlay = {
+                optimisticPlaying = !playing
+                onTogglePlay()
+            },
+            onNext = onNext,
+            onPrevious = onPrevious,
+            onToggleRepeatOne = onToggleRepeatOne,
+            onExit = { isVideoFullscreen = false },
+            backdrop = backdrop,
+            quality = quality
+        )
+        return
+    }
 
     fun springBack() {
         scope.launch {
@@ -104,6 +220,21 @@ fun NowPlayingScreen(
                 targetValue = 0f,
                 animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
             ) { value, _ -> swipeOffset = value }
+        }
+    }
+
+    // Closing animates the sheet down in the draw phase before leaving the screen.
+    var closing by remember { mutableStateOf(false) }
+    fun collapseAnimated() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            animate(
+                initialValue = swipeOffset,
+                targetValue = 2200f,
+                animationSpec = tween(durationMillis = 260)
+            ) { value, _ -> swipeOffset = value }
+            onCollapse()
         }
     }
 
@@ -125,14 +256,16 @@ fun NowPlayingScreen(
         }
     }
 
-    BackHandler { onCollapse() }
+    BackHandler { collapseAnimated() }
 
     BoxWithConstraints(
         modifier
             .fillMaxSize()
             .nestedScroll(dismissNestedScroll)
             .graphicsLayer {
-                translationY = swipeOffset
+                // Both the open slide and swipe-to-dismiss move the sheet in the draw
+                // phase only: no layout passes while dragging.
+                translationY = swipeOffset + enterOffset.toPx()
                 alpha = (1f - swipeOffset / size.height.coerceAtLeast(1f))
                     .coerceIn(0.2f, 1f)
             }
@@ -169,12 +302,14 @@ fun NowPlayingScreen(
         // there is no embedded cover). The glass controls sample *this* backdrop, so their
         // lens always has rich colour to refract. Falls back to the app backdrop when idle.
         val artBackdrop = rememberLayerBackdrop()
-        val showArtwork = state.hasItem
+        // Artwork-backed glass is optional: with the setting off, the controls sample the
+        // plain root backdrop and this screen keeps the clean background.
+        val showArtwork = state.hasItem && backgroundMode == BackgroundMode.BLURRED_SONG
         val controlsBackdrop: Backdrop = if (showArtwork) artBackdrop else backdrop
 
         if (showArtwork) {
             // Only the artwork goes into the recorded layer. The scrim is a sibling below so
-            // the controls sample the real cover, not a 90%-black version of it.
+            // the controls sample the real cover, not a 55%-black version of it.
             Box(
                 Modifier
                     .fillMaxSize()
@@ -185,22 +320,21 @@ fun NowPlayingScreen(
                     uri = state.artworkUri,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(14.dp),
+                        .blur(55.dp),
                     contentScale = ContentScale.Crop,
                     maxPx = 720
                 )
             }
+            // Theme-matching scrim, shared with the library background.
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Ink.copy(alpha = 0.52f),
-                                Ink.copy(alpha = 0.70f),
-                                Ink.copy(alpha = 0.86f)
-                            )
-                        )
+                        if (GlassTheme.isDark) {
+                            Color.Black.copy(alpha = 0.55f)
+                        } else {
+                            Color.White.copy(alpha = 0.65f)
+                        }
                     )
             )
         }
@@ -218,7 +352,7 @@ fun NowPlayingScreen(
                     quality = quality,
                     size = 42.dp,
                     modifier = Modifier.align(Alignment.CenterStart),
-                    onClick = onCollapse
+                    onClick = { collapseAnimated() }
                 ) {
                     ChevronGlyph(tint = Mist, size = 22, down = true)
                 }
@@ -228,33 +362,149 @@ fun NowPlayingScreen(
                     color = MistDim,
                     modifier = Modifier.align(Alignment.Center)
                 )
-                Box(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable(onClick = onOpenEq)
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                Row(
+                    Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("EQ", color = Accent, style = MaterialTheme.typography.labelSmall)
+                    // Heart / like toggle for the current track, with a spring bounce.
+                    val liked = state.trackId?.let { it in likedSongIds } == true
+                    val heartScale = remember { Animatable(1f) }
+                    LaunchedEffect(liked) {
+                        if (liked) {
+                            heartScale.snapTo(0.7f)
+                            heartScale.animateTo(
+                                1f,
+                                spring(dampingRatio = 0.4f, stiffness = 500f)
+                            )
+                        }
+                    }
+                    LiquidButton(
+                        backdrop = controlsBackdrop,
+                        quality = quality,
+                        size = 38.dp,
+                        onClick = { state.trackId?.let(onToggleLike) }
+                    ) {
+                        Icon(
+                            imageVector = if (liked) {
+                                Icons.Rounded.Favorite
+                            } else {
+                                Icons.Rounded.FavoriteBorder
+                            },
+                            contentDescription = if (liked) "Unlike" else "Like",
+                            tint = if (liked) Accent else Mist,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer {
+                                    scaleX = heartScale.value
+                                    scaleY = heartScale.value
+                                }
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.weight(0.6f))
 
-            // The cover is plain artwork - no floating loupe or outline on top of it.
+            // The cover is plain artwork with an optional double-tap seek gesture.
+            var seekFeedback by remember { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(seekFeedback) {
+                if (seekFeedback != null) {
+                    delay(700)
+                    seekFeedback = null
+                }
+            }
             Box(
                 Modifier
                     .size(artSize)
-                    .clip(RoundedCornerShape(32.dp))
+                    .clip(RoundedCornerShape(if (state.isVideo) 24.dp else 32.dp))
+                    .pointerInput(doubleTapSeekEnabled, state.durationMs) {
+                        if (!doubleTapSeekEnabled) return@pointerInput
+                        detectTapGestures(
+                            onDoubleTap = { offset ->
+                                val backward = offset.x < size.width / 2f
+                                val current = positionMs.value
+                                val target = if (backward) {
+                                    (current - 5000L).coerceAtLeast(0L)
+                                } else {
+                                    (current + 5000L)
+                                        .coerceAtMost(state.durationMs.coerceAtLeast(0L))
+                                }
+                                onSeekTo(target)
+                                seekFeedback = backward
+                            }
+                        )
+                    }
             ) {
-                SongArtwork(
-                    trackId = state.trackId,
-                    uri = state.artworkUri,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    maxPx = 900
+                if (state.isVideo) {
+                    // MP4 from the Videos tab: play it inline instead of showing a cover.
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                        },
+                        update = { view -> view.player = player },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    SongArtwork(
+                        trackId = state.trackId,
+                        uri = state.artworkUri,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        maxPx = 900
+                    )
+                }
+
+                // Rewind / forward feedback pills, fading out after 700ms.
+                SeekFeedbackPill(
+                    backward = true,
+                    visible = seekFeedback == true,
+                    backdrop = controlsBackdrop,
+                    quality = quality
                 )
+                SeekFeedbackPill(
+                    backward = false,
+                    visible = seekFeedback == false,
+                    backdrop = controlsBackdrop,
+                    quality = quality
+                )
+
+                if (state.isVideo) {
+                    // Compact in-frame controls: rotate, then go edge-to-edge.
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidButton(
+                            backdrop = controlsBackdrop,
+                            quality = quality,
+                            size = 38.dp,
+                            onClick = {
+                                landscape = !landscape
+                                activity?.requestedOrientation = if (landscape) {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                }
+                            }
+                        ) {
+                            ScreenRotationGlyph(tint = Mist, size = 16)
+                        }
+                        LiquidButton(
+                            backdrop = controlsBackdrop,
+                            quality = quality,
+                            size = 38.dp,
+                            onClick = { isVideoFullscreen = true }
+                        ) {
+                            FullscreenGlyph(tint = Mist, size = 16)
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.weight(0.4f))
@@ -279,7 +529,7 @@ fun NowPlayingScreen(
             Spacer(Modifier.height(22.dp))
 
             SeekBar(
-                progress = state.progress,
+                positionMs = positionMs,
                 durationMs = state.durationMs,
                 onSeek = onSeek
             )
@@ -302,9 +552,12 @@ fun NowPlayingScreen(
                     TransportControl(GlyphType.Previous, glyphSize = 22) { onPrevious() }
                     Spacer(Modifier.width(22.dp))
                     TransportControl(
-                        if (state.isPlaying) GlyphType.Pause else GlyphType.Play,
+                        if (playing) GlyphType.Pause else GlyphType.Play,
                         glyphSize = 28
-                    ) { onTogglePlay() }
+                    ) {
+                        optimisticPlaying = !playing
+                        onTogglePlay()
+                    }
                     Spacer(Modifier.width(22.dp))
                     TransportControl(GlyphType.Next, glyphSize = 22) { onNext() }
                 }
@@ -312,31 +565,130 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Shuffle and repeat read their tint/state straight from NowPlayingState.
+            // Shuffle and repeat as circular glass buttons, matching the header controls.
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GlyphButton(onClick = onToggleShuffle) {
+                val shuffleActive = state.shuffle
+                LiquidButton(
+                    backdrop = controlsBackdrop,
+                    quality = quality,
+                    size = 46.dp,
+                    onClick = onToggleShuffle
+                ) {
+                    if (shuffleActive) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .clip(CircleShape)
+                                .background(
+                                    if (GlassTheme.isDark) {
+                                        Color.White.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.14f)
+                                    }
+                                )
+                        )
+                    }
                     ShuffleGlyph(
-                        tint = if (state.shuffle) Accent else MistDim,
-                        size = 22
+                        tint = if (shuffleActive) Accent else MistDim,
+                        size = 20
                     )
                 }
-                Spacer(Modifier.width(22.dp))
-                GlyphButton(onClick = onCycleRepeat) {
+                Spacer(Modifier.width(18.dp))
+                val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
+                LiquidButton(
+                    backdrop = controlsBackdrop,
+                    quality = quality,
+                    size = 46.dp,
+                    onClick = onCycleRepeat
+                ) {
+                    if (repeatActive) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .clip(CircleShape)
+                                .background(
+                                    if (GlassTheme.isDark) {
+                                        Color.White.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.14f)
+                                    }
+                                )
+                        )
+                    }
                     RepeatGlyph(
-                        tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) {
-                            Accent
-                        } else {
-                            MistDim
-                        },
+                        tint = if (repeatActive) Accent else MistDim,
                         one = state.repeatMode == Player.REPEAT_MODE_ONE,
-                        size = 22
+                        size = 20
+                    )
+                }
+                Spacer(Modifier.width(18.dp))
+                LiquidButton(
+                    backdrop = controlsBackdrop,
+                    quality = quality,
+                    size = 46.dp,
+                    onClick = onOpenQueue
+                ) {
+                    if (queueOpen) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .clip(CircleShape)
+                                .background(
+                                    if (GlassTheme.isDark) {
+                                        Color.White.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.14f)
+                                    }
+                                )
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.List,
+                        contentDescription = "Queue",
+                        tint = if (queueOpen) Accent else MistDim,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
+        }
+    }
+}
+
+/** Animated ±5s glass pill anchored to one side of the artwork. */
+@Composable
+private fun BoxScope.SeekFeedbackPill(
+    backward: Boolean,
+    visible: Boolean,
+    backdrop: Backdrop,
+    quality: GlassQuality
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier
+            .align(if (backward) Alignment.CenterStart else Alignment.CenterEnd)
+            .padding(
+                start = if (backward) 12.dp else 0.dp,
+                end = if (backward) 0.dp else 12.dp
+            ),
+        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
+        exit = fadeOut(tween(220))
+    ) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .liquidGlass(backdrop, quality, RoundedCornerShape(50), radius = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                if (backward) "-5s" else "+5s",
+                style = MaterialTheme.typography.labelSmall,
+                color = Mist
+            )
         }
     }
 }
@@ -350,10 +702,18 @@ fun NowPlayingScreen(
  */
 @Composable
 private fun SeekBar(
-    progress: Float,
+    positionMs: State<Long>,
     durationMs: Long,
     onSeek: (Float) -> Unit
 ) {
+    // Fast position polling is read here only: this composable has no glass, so 100ms
+    // ticks can never re-record the backdrop lenses.
+    val position = positionMs.value
+    val progress = if (durationMs > 0L) {
+        (position.toFloat() / durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     var pendingFraction by remember { mutableStateOf<Float?>(null) }
 
@@ -477,4 +837,731 @@ private fun GlyphButton(
 private fun formatTime(ms: Long): String {
     val total = (ms / 1000L).coerceAtLeast(0L)
     return "%d:%02d".format(total / 60, total % 60)
+}
+
+/**
+ * Modal Up Next sheet: the playing track pinned on top, a reorderable/removable upcoming
+ * list, and a searchable library picker for appending songs.
+ */
+@Composable
+fun QueueOverlay(
+    queue: QueueState,
+    libraryTracks: List<Track>,
+    onDismiss: () -> Unit,
+    onJump: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onClearUpNext: () -> Unit,
+    onAddSong: (Track) -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var addedIds by remember { mutableStateOf(emptySet<Long>()) }
+    val density = LocalDensity.current
+    val lazyListState = rememberLazyListState()
+    var rowHeightPx by remember { mutableStateOf(with(density) { 64.dp.toPx() }) }
+
+    // Snapshot of the upcoming items, kept in sync with ExoPlayer's timeline.
+    val upcomingQueue = remember { mutableStateListOf<QueueEntry>() }
+    var draggedMediaUri by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(queue, draggedMediaUri) {
+        // During a drag the local list is authoritative; re-sync when it ends.
+        if (draggedMediaUri != null) return@LaunchedEffect
+        upcomingQueue.clear()
+        upcomingQueue.addAll(queue.entries.filter { it.index > queue.currentIndex })
+    }
+
+    /** Swaps adjacent rows and commits each swap to ExoPlayer in the same update. */
+    fun handleDrag(deltaY: Float) {
+        val mediaUri = draggedMediaUri ?: return
+        dragOffsetY += deltaY
+        var currentIndex = upcomingQueue.indexOfFirst { it.mediaId == mediaUri }
+        if (currentIndex < 0) return
+        val baseOffset = queue.currentIndex + 1
+
+        while (dragOffsetY > rowHeightPx * 0.5f && currentIndex < upcomingQueue.lastIndex) {
+            val below = upcomingQueue[currentIndex + 1]
+            upcomingQueue[currentIndex + 1] = upcomingQueue[currentIndex]
+            upcomingQueue[currentIndex] = below
+            onMove(baseOffset + currentIndex, baseOffset + currentIndex + 1)
+            dragOffsetY -= rowHeightPx
+            currentIndex += 1
+        }
+        while (dragOffsetY < -rowHeightPx * 0.5f && currentIndex > 0) {
+            val above = upcomingQueue[currentIndex - 1]
+            upcomingQueue[currentIndex - 1] = upcomingQueue[currentIndex]
+            upcomingQueue[currentIndex] = above
+            onMove(baseOffset + currentIndex, baseOffset + currentIndex - 1)
+            dragOffsetY += rowHeightPx
+            currentIndex -= 1
+        }
+    }
+
+    // Edge auto-scroll while dragging near the top or bottom of the viewport.
+    LaunchedEffect(draggedMediaUri, dragOffsetY) {
+        val mediaUri = draggedMediaUri ?: return@LaunchedEffect
+        val index = upcomingQueue.indexOfFirst { it.mediaId == mediaUri }
+        if (index < 0) return@LaunchedEffect
+        val info = lazyListState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+            ?: return@LaunchedEffect
+        val center = item.offset + item.size / 2f + dragOffsetY
+        val edge = with(density) { 48.dp.toPx() }
+        when {
+            center < info.viewportStartOffset + edge ->
+                lazyListState.scrollBy(-rowHeightPx / 3f)
+            center > info.viewportEndOffset - edge ->
+                lazyListState.scrollBy(rowHeightPx / 3f)
+        }
+    }
+
+    BackHandler {
+        if (showPicker) showPicker = false else onDismiss()
+    }
+
+    GlassOverlayScrim(onDismiss = onDismiss, contentAlignment = Alignment.BottomCenter) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .liquidGlass(backdrop, quality, RoundedCornerShape(28.dp), radius = 24.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .padding(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Up Next", style = MaterialTheme.typography.titleLarge, color = Mist)
+                    Text(
+                        "${(queue.entries.size - queue.currentIndex - 1).coerceAtLeast(0)} tracks",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MistDim
+                    )
+                }
+                QueuePill(
+                    text = "Clear",
+                    onClick = onClearUpNext,
+                    backdrop = backdrop,
+                    quality = quality
+                )
+                Spacer(Modifier.width(8.dp))
+                QueuePill(
+                    text = if (showPicker) "Done" else "+ Add Songs",
+                    onClick = {
+                        showPicker = !showPicker
+                        query = ""
+                    },
+                    backdrop = backdrop,
+                    quality = quality
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            queue.entries.getOrNull(queue.currentIndex)?.let { current ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Accent.copy(alpha = 0.10f))
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SongArtwork(
+                        trackId = current.trackId,
+                        uri = current.artworkUri,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(11.dp)),
+                        maxPx = 160
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            current.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Mist,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            current.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MistDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TransportGlyph(GlyphType.Play, Accent, size = 16)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            if (showPicker) {
+                AddSongsPicker(
+                    tracks = libraryTracks,
+                    query = query,
+                    onQueryChange = { query = it },
+                    addedIds = addedIds,
+                    onAdd = { track ->
+                        onAddSong(track)
+                        addedIds = addedIds + track.id
+                    }
+                )
+            } else {
+                if (upcomingQueue.isEmpty()) {
+                    Text(
+                        "Nothing up next",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MistDim,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        state = lazyListState,
+                        modifier = Modifier
+                            .heightIn(max = 340.dp)
+                            // Dragged rows stay inside the list and never float over the
+                            // Up Next header or the pinned now-playing card.
+                            .clipToBounds(),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        // The handle owns vertical drags: the list must not scroll too.
+                        userScrollEnabled = draggedMediaUri == null
+                    ) {
+                        items(upcomingQueue, key = { it.mediaId }) { entry ->
+                            val dragging = draggedMediaUri == entry.mediaId
+                            QueueRow(
+                                entry = entry,
+                                dragging = dragging,
+                                dragOffsetY = if (dragging) dragOffsetY else 0f,
+                                modifier = if (dragging) {
+                                    Modifier.zIndex(2f)
+                                } else {
+                                    // Neighbours glide out of the way instead of overlapping.
+                                    Modifier.animateItem()
+                                },
+                                onMeasured = { rowHeightPx = it },
+                                onJump = { onJump(entry.index) },
+                                onRemove = { onRemove(entry.index) },
+                                onDragStart = {
+                                    draggedMediaUri = entry.mediaId
+                                    dragOffsetY = 0f
+                                },
+                                onDrag = { handleDrag(it) },
+                                onDragEnd = {
+                                    // Swaps are already committed to the player: just clear.
+                                    draggedMediaUri = null
+                                    dragOffsetY = 0f
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueRow(
+    entry: QueueEntry,
+    dragging: Boolean,
+    dragOffsetY: Float,
+    onMeasured: (Float) -> Unit,
+    onJump: () -> Unit,
+    onRemove: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            // Real measured height feeds the swap threshold.
+            .onGloballyPositioned { onMeasured(it.size.height.toFloat()) }
+            .graphicsLayer {
+                translationY = dragOffsetY
+                if (dragging) {
+                    scaleX = 1.03f
+                    scaleY = 1.03f
+                    shadowElevation = 12f
+                }
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onJump)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SongArtwork(
+            trackId = entry.trackId,
+            uri = entry.artworkUri,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp)),
+            maxPx = 128
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                entry.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Mist,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                entry.artist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MistDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            Modifier
+                .size(32.dp)
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Remove from queue",
+                tint = MistDim,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Box(
+            Modifier
+                .size(40.dp)
+                // Keyed ONLY on the stable media id: swapping rows mid-drag must never
+                // cancel the active gesture.
+                .pointerInput(entry.mediaId) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        onDragStart()
+                        // Claim the gesture before the LazyColumn/sheet can turn it
+                        // into a scroll.
+                        verticalDrag(down.id) { change ->
+                            change.consume()
+                            onDrag(change.positionChange().y)
+                        }
+                        onDragEnd()
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Menu,
+                contentDescription = "Reorder",
+                tint = MistDim,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddSongsPicker(
+    tracks: List<Track>,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    addedIds: Set<Long>,
+    onAdd: (Track) -> Unit
+) {
+    val filtered = remember(tracks, query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            tracks
+        } else {
+            tracks.filter {
+                it.title.contains(q, true) ||
+                    it.artist.contains(q, true) ||
+                    it.album.contains(q, true)
+            }
+        }
+    }
+
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(GlassTheme.overlay(0.08f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        "Search library",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MistDim
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Mist),
+                    cursorBrush = SolidColor(Accent),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyColumn(Modifier.heightIn(max = 300.dp)) {
+            items(filtered, key = { it.id }) { track ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onAdd(track) }
+                        .padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SongArtwork(
+                        trackId = track.id,
+                        uri = track.artworkUri,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(9.dp)),
+                        maxPx = 128
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Mist,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            track.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MistDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (track.id in addedIds) {
+                        Text("Added", style = MaterialTheme.typography.labelSmall, color = Accent)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MistDim,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Glass capsule used in the Up Next header, with reliable taps and a press scale. */
+@Composable
+private fun QueuePill(
+    text: String,
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
+        label = "queuePillScale"
+    )
+    Box(
+        Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+            .border(
+                width = 1.dp,
+                color = if (GlassTheme.isDark) {
+                    Color.White.copy(alpha = 0.14f)
+                } else {
+                    Color.White.copy(alpha = 0.75f)
+                },
+                shape = CircleShape
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = Mist)
+    }
+}
+
+/**
+ * Edge-to-edge video mode.
+ *
+ * Hides system bars while visible, restores them (and the orientation) on exit. A single
+ * tap toggles the glass HUD, a double tap seeks ±5s, and the HUD auto-hides after 3.5s
+ * while playing.
+ */
+@Composable
+private fun VideoFullscreen(
+    title: String,
+    player: Player?,
+    positionMs: State<Long>,
+    durationMs: Long,
+    isPlaying: Boolean,
+    repeatMode: Int,
+    onSeek: (Float) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onToggleRepeatOne: () -> Unit,
+    onExit: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality
+) {
+    val activity = LocalContext.current as? Activity
+    var showControls by remember { mutableStateOf(true) }
+    var landscape by remember {
+        mutableStateOf(
+            activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
+        )
+    }
+    var seekFeedback by remember { mutableStateOf<Boolean?>(null) }
+
+    BackHandler { onExit() }
+
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val controller = if (window != null) {
+            WindowCompat.getInsetsController(window, window.decorView)
+        } else {
+            null
+        }
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Auto-hide the HUD while playing.
+    LaunchedEffect(showControls, isPlaying) {
+        if (showControls && isPlaying) {
+            delay(3500)
+            showControls = false
+        }
+    }
+    LaunchedEffect(seekFeedback) {
+        if (seekFeedback != null) {
+            delay(700)
+            seekFeedback = null
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { showControls = !showControls },
+                    onDoubleTap = { offset ->
+                        val backward = offset.x < size.width / 2f
+                        val current = positionMs.value
+                        val target = if (backward) {
+                            (current - 5000L).coerceAtLeast(0L)
+                        } else {
+                            (current + 5000L).coerceAtMost(durationMs.coerceAtLeast(0L))
+                        }
+                        onSeekTo(target)
+                        seekFeedback = backward
+                    }
+                )
+            }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
+            update = { view -> view.player = player },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        AnimatedVisibility(
+            visible = seekFeedback != null,
+            modifier = Modifier.align(
+                if (seekFeedback == true) Alignment.CenterStart else Alignment.CenterEnd
+            ),
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
+            exit = fadeOut(tween(220))
+        ) {
+            Box(
+                Modifier
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(50))
+                    .liquidGlass(backdrop, quality, RoundedCornerShape(50), radius = 14.dp)
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    if (seekFeedback == true) "-5s" else "+5s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Mist
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180))
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                // Subtle dark scrim behind the HUD.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.35f))
+                )
+
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiquidButton(
+                        backdrop = backdrop,
+                        quality = quality,
+                        size = 40.dp,
+                        onClick = onExit
+                    ) {
+                        FullscreenGlyph(tint = Mist, size = 18, exit = true)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mist,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    FullscreenPill(
+                        onClick = onToggleRepeatOne,
+                        backdrop = backdrop,
+                        quality = quality
+                    ) {
+                        RepeatGlyph(
+                            tint = if (repeatMode != Player.REPEAT_MODE_OFF) Accent else Mist,
+                            one = repeatMode == Player.REPEAT_MODE_ONE,
+                            size = 16
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FullscreenPill(
+                        onClick = {
+                            landscape = !landscape
+                            activity?.requestedOrientation = if (landscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            }
+                        },
+                        backdrop = backdrop,
+                        quality = quality
+                    ) {
+                        ScreenRotationGlyph(tint = Mist, size = 14)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            if (landscape) "Portrait" else "Landscape",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Mist
+                        )
+                    }
+                }
+
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    SeekBar(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onSeek = onSeek
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    TransportPill(
+                        backdrop = backdrop,
+                        quality = quality,
+                        height = 72.dp,
+                        contentPadding = PaddingValues(horizontal = 24.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            TransportControl(GlyphType.Previous, glyphSize = 20) { onPrevious() }
+                            Spacer(Modifier.width(22.dp))
+                            TransportControl(
+                                if (isPlaying) GlyphType.Pause else GlyphType.Play,
+                                glyphSize = 26
+                            ) { onTogglePlay() }
+                            Spacer(Modifier.width(22.dp))
+                            TransportControl(GlyphType.Next, glyphSize = 20) { onNext() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Compact glass pill for the fullscreen HUD. */
+@Composable
+private fun FullscreenPill(
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    content: @Composable RowScope.() -> Unit
+) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
 }

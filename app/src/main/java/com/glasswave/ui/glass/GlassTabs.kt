@@ -75,7 +75,7 @@ fun GlassTabBar(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(48.dp)
             .liquidGlass(
                 backdrop,
                 quality,
@@ -182,7 +182,7 @@ fun GlassTabBar(
                 .align(Alignment.CenterStart)
                 .offset { IntOffset((pillX.value + inset).roundToInt(), 0) }
                 .width(with(density) { pillWidth.toDp() })
-                .height(46.dp)
+                .height(40.dp)
                 .liquidGlass(
                     backdrop,
                     quality,
