@@ -13,6 +13,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
+import java.util.UUID
 import kotlinx.coroutines.delay
 
 data class NowPlayingState(
@@ -127,11 +128,10 @@ data class QueueEntry(
     val title: String,
     val artist: String,
     val trackId: Long?,
-    val artworkUri: Uri?
-) {
-    /** Stable identity for drag tracking (never the list position). */
-    val uid: String get() = mediaId
-}
+    val artworkUri: Uri?,
+    /** Immutable identity for drag tracking; never derived from the list position. */
+    val uid: String = UUID.randomUUID().toString()
+)
 
 /** Queue snapshot: every media item plus which one is playing. */
 data class QueueState(

@@ -1,8 +1,9 @@
-package com.glasswave.ui.screens
+﻿package com.glasswave.ui.screens
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -78,15 +80,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -95,8 +100,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
@@ -116,6 +125,8 @@ import com.glasswave.ui.glass.FullscreenGlyph
 import com.glasswave.ui.glass.ScreenRotationGlyph
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
+import com.glasswave.ui.glass.LiquidGlassTabBar
+import com.glasswave.ui.glass.LocalGlassQuality
 import com.glasswave.ui.glass.MusicNoteGlyph
 import com.glasswave.ui.glass.RepeatGlyph
 import com.glasswave.ui.glass.ShuffleGlyph
@@ -126,6 +137,7 @@ import com.glasswave.ui.glass.VideoGlyph
 import com.glasswave.ui.glass.VideoThumbnail
 import com.glasswave.ui.glass.glassGesture
 import com.glasswave.ui.glass.liquidGlass
+import com.glasswave.ui.glass.liquidGlassInteractive
 import com.glasswave.ui.glass.rememberGlassInteraction
 import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.GlassTheme
@@ -134,7 +146,13 @@ import com.glasswave.ui.theme.Mist
 import com.glasswave.ui.theme.MistDim
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -373,12 +391,12 @@ fun NowPlayingScreen(
         ) {
             Box(Modifier.fillMaxWidth()) {
                 // Circular glass back/collapse control, top-left.
-                LiquidButton(
+                GlassCircleAction(
+                    onClick = { collapseAnimated() },
                     backdrop = controlsBackdrop,
                     quality = quality,
                     size = 42.dp,
-                    modifier = Modifier.align(Alignment.CenterStart),
-                    onClick = { collapseAnimated() }
+                    modifier = Modifier.align(Alignment.CenterStart)
                 ) {
                     ChevronGlyph(tint = Mist, size = 22, down = true)
                 }
@@ -405,11 +423,11 @@ fun NowPlayingScreen(
                             )
                         }
                     }
-                    LiquidButton(
+                    GlassCircleAction(
+                        onClick = { state.trackId?.let(onToggleLike) },
                         backdrop = controlsBackdrop,
                         quality = quality,
-                        size = 38.dp,
-                        onClick = { state.trackId?.let(onToggleLike) }
+                        size = 42.dp
                     ) {
                         Icon(
                             imageVector = if (liked) {
@@ -420,36 +438,14 @@ fun NowPlayingScreen(
                             contentDescription = if (liked) "Unlike" else "Like",
                             tint = if (liked) Accent else Mist,
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(23.dp)
                                 .graphicsLayer {
                                     scaleX = heartScale.value
                                     scaleY = heartScale.value
                                 }
                         )
                     }
-                    if (state.isVideo || showSongSpeedControl) {
-                        Spacer(Modifier.width(8.dp))
-                        SpeedPill(
-                            speed = playbackSpeed,
-                            onClick = { showSpeedSelector = !showSpeedSelector },
-                            backdrop = controlsBackdrop,
-                            quality = quality
-                        )
-                    }
                 }
-            }
-
-            if (showSpeedSelector && (state.isVideo || showSongSpeedControl)) {
-                Spacer(Modifier.height(10.dp))
-                SpeedSelectorRow(
-                    speed = playbackSpeed,
-                    onSelect = { speed ->
-                        onSpeedChange(speed)
-                        showSpeedSelector = false
-                    },
-                    backdrop = controlsBackdrop,
-                    quality = quality
-                )
             }
 
             Spacer(Modifier.weight(0.6f))
@@ -515,18 +511,6 @@ fun NowPlayingScreen(
                     )
                 }
 
-                if (state.isVideo) {
-                    AudioVideoToggle(
-                        audioMode = videoPlayAsAudio,
-                        onModeChange = { videoPlayAsAudio = it },
-                        backdrop = controlsBackdrop,
-                        quality = quality,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                    )
-                }
-
                 // Rewind / forward feedback pills, fading out after 700ms.
                 SeekFeedbackPill(
                     backward = true,
@@ -541,37 +525,49 @@ fun NowPlayingScreen(
                     quality = quality
                 )
 
-                if (state.isVideo) {
-                    // Compact in-frame controls: rotate, then go edge-to-edge.
-                    Row(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LiquidButton(
-                            backdrop = controlsBackdrop,
-                            quality = quality,
-                            size = 38.dp,
-                            onClick = {
-                                landscape = !landscape
-                                activity?.requestedOrientation = if (landscape) {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                } else {
-                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                }
+            }
+
+            if (state.isVideo) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiquidGlassTabBar(
+                        tabs = listOf("Audio", "Video"),
+                        selected = if (videoPlayAsAudio) 0 else 1,
+                        onSelect = { videoPlayAsAudio = it == 0 },
+                        backdrop = backdrop,
+                        quality = quality,
+                        compact = true,
+                        modifier = Modifier.width(176.dp),
+                        height = 44.dp,
+                        dropletRestHeight = 40.dp,
+                        dropletActiveHeight = 48.dp
+                    )
+                    GlassCircleAction(
+                        onClick = {
+                            landscape = !landscape
+                            activity?.requestedOrientation = if (landscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                             }
-                        ) {
-                            ScreenRotationGlyph(tint = Mist, size = 16)
-                        }
-                        LiquidButton(
-                            backdrop = controlsBackdrop,
-                            quality = quality,
-                            size = 38.dp,
-                            onClick = { isVideoFullscreen = true }
-                        ) {
-                            FullscreenGlyph(tint = Mist, size = 16)
-                        }
+                        },
+                        backdrop = controlsBackdrop,
+                        quality = quality,
+                        size = 40.dp
+                    ) {
+                        ScreenRotationGlyph(tint = Mist, size = 16)
+                    }
+                    GlassCircleAction(
+                        onClick = { isVideoFullscreen = true },
+                        backdrop = controlsBackdrop,
+                        quality = quality,
+                        size = 40.dp
+                    ) {
+                        FullscreenGlyph(tint = Mist, size = 16)
                     }
                 }
             }
@@ -634,87 +630,42 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Shuffle and repeat as circular glass buttons, matching the header controls.
+            // Shuffle, repeat, queue and speed as tactile circular glass buttons.
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val shuffleActive = state.shuffle
-                LiquidButton(
+                GlassCircleAction(
+                    onClick = onToggleShuffle,
                     backdrop = controlsBackdrop,
                     quality = quality,
-                    size = 46.dp,
-                    onClick = onToggleShuffle
+                    active = shuffleActive
                 ) {
-                    if (shuffleActive) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .clip(CircleShape)
-                                .background(
-                                    if (GlassTheme.isDark) {
-                                        Color.White.copy(alpha = 0.22f)
-                                    } else {
-                                        Color.Black.copy(alpha = 0.14f)
-                                    }
-                                )
-                        )
-                    }
-                    ShuffleGlyph(
-                        tint = if (shuffleActive) Accent else MistDim,
-                        size = 20
-                    )
+                    ShuffleGlyph(tint = if (shuffleActive) Accent else MistDim, size = 20)
                 }
-                Spacer(Modifier.width(18.dp))
+
                 val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
-                LiquidButton(
+                GlassCircleAction(
+                    onClick = onCycleRepeat,
                     backdrop = controlsBackdrop,
                     quality = quality,
-                    size = 46.dp,
-                    onClick = onCycleRepeat
+                    active = repeatActive
                 ) {
-                    if (repeatActive) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .clip(CircleShape)
-                                .background(
-                                    if (GlassTheme.isDark) {
-                                        Color.White.copy(alpha = 0.22f)
-                                    } else {
-                                        Color.Black.copy(alpha = 0.14f)
-                                    }
-                                )
-                        )
-                    }
                     RepeatGlyph(
                         tint = if (repeatActive) Accent else MistDim,
                         one = state.repeatMode == Player.REPEAT_MODE_ONE,
                         size = 20
                     )
                 }
-                Spacer(Modifier.width(18.dp))
-                LiquidButton(
+
+                GlassCircleAction(
+                    onClick = onOpenQueue,
                     backdrop = controlsBackdrop,
                     quality = quality,
-                    size = 46.dp,
-                    onClick = onOpenQueue
+                    active = queueOpen
                 ) {
-                    if (queueOpen) {
-                        Box(
-                            Modifier
-                                .matchParentSize()
-                                .clip(CircleShape)
-                                .background(
-                                    if (GlassTheme.isDark) {
-                                        Color.White.copy(alpha = 0.22f)
-                                    } else {
-                                        Color.Black.copy(alpha = 0.14f)
-                                    }
-                                )
-                        )
-                    }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.List,
                         contentDescription = "Queue",
@@ -722,12 +673,42 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(20.dp)
                     )
                 }
+
+                if (state.isVideo || showSongSpeedControl) {
+                    val speedActive = showSpeedSelector || playbackSpeed != 1.0f
+                    GlassCircleAction(
+                        onClick = { showSpeedSelector = !showSpeedSelector },
+                        backdrop = controlsBackdrop,
+                        quality = quality,
+                        active = speedActive
+                    ) {
+                        Text(
+                            formatSpeed(playbackSpeed),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (speedActive) Accent else MistDim
+                        )
+                    }
+                }
             }
+        }
+
+        // Floating speed card: drawn above the content so it never squishes the artwork.
+        if (showSpeedSelector && (state.isVideo || showSongSpeedControl)) {
+            SpeedPopoverCard(
+                speed = playbackSpeed,
+                onSpeedChange = onSpeedChange,
+                backdrop = controlsBackdrop,
+                quality = quality,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 24.dp, end = 24.dp, bottom = 182.dp)
+                    .zIndex(5f)
+            )
         }
     }
 }
 
-/** Animated ±5s glass pill anchored to one side of the artwork. */
+/** Animated Â±5s glass pill anchored to one side of the artwork. */
 @Composable
 private fun BoxScope.SeekFeedbackPill(
     backward: Boolean,
@@ -942,8 +923,15 @@ fun QueueOverlay(
         // While dragging, the local list is authoritative: a player timeline refresh
         // must never overwrite or freeze it mid-gesture.
         if (isDraggingQueueItem) return@LaunchedEffect
+        val incoming = queue.entries.filter { it.index > queue.currentIndex }
+        // Only re-sync when the queue really changed (added / removed / cleared) or the
+        // current index moved. Pure moveMediaItem timeline events match our local order
+        // and must not reset uids or drag state.
+        if (upcomingQueue.map { it.mediaId } == incoming.map { it.mediaId }) {
+            return@LaunchedEffect
+        }
         upcomingQueue.clear()
-        upcomingQueue.addAll(queue.entries.filter { it.index > queue.currentIndex })
+        upcomingQueue.addAll(incoming)
     }
 
     /** Swaps adjacent rows and commits each swap to ExoPlayer in the same update. */
@@ -1218,26 +1206,30 @@ private fun QueueRow(
                 // the active gesture.
                 .pointerInput(entry.uid) {
                     awaitEachGesture {
-                        // Claim the touch in the Initial pass, before LazyColumn or the
-                        // swipe-to-dismiss detector can turn it into something else.
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial
-                        )
-                        down.consume()
-                        onDragStart()
-                        var pressed = true
-                        while (pressed) {
-                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                            if (change == null || !change.pressed) {
-                                pressed = false
-                            } else {
-                                change.consume()
-                                onDrag(change.positionChange().y)
+                        try {
+                            // Claim the touch in the Initial pass, before LazyColumn or the
+                            // swipe-to-dismiss detector can turn it into something else.
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            down.consume()
+                            onDragStart()
+                            var pressed = true
+                            while (pressed) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    pressed = false
+                                } else {
+                                    change.consume()
+                                    onDrag(change.positionChange().y)
+                                }
                             }
+                        } finally {
+                            // Release or cancel: never leave drag state stuck.
+                            onDragEnd()
                         }
-                        onDragEnd()
                     }
                 },
             contentAlignment = Alignment.Center
@@ -1399,7 +1391,7 @@ private fun QueuePill(
  * Edge-to-edge video mode.
  *
  * Hides system bars while visible, restores them (and the orientation) on exit. A single
- * tap toggles the glass HUD, a double tap seeks ±5s, and the HUD auto-hides after 3.5s
+ * tap toggles the glass HUD, a double tap seeks Â±5s, and the HUD auto-hides after 3.5s
  * while playing.
  */
 @Composable
@@ -1600,17 +1592,14 @@ private fun VideoFullscreen(
                 }
 
                 if (showSpeedSelector) {
-                    SpeedSelectorRow(
+                    SpeedPopoverCard(
                         speed = playbackSpeed,
-                        onSelect = {
-                            onSpeedChange(it)
-                            showSpeedSelector = false
-                        },
+                        onSpeedChange = onSpeedChange,
                         backdrop = backdrop,
                         quality = quality,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 76.dp)
+                            .padding(top = 76.dp, start = 12.dp, end = 12.dp)
                     )
                 }
 
@@ -1676,10 +1665,53 @@ private fun FullscreenPill(
 
 private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
-/** "1.0x", "1.25x", ... */
+/** "1x", "1.25x", "0.75x", ... */
 private fun formatSpeed(speed: Float): String {
-    val text = "%.2f".format(speed)
-    return (if (text.endsWith("0")) text.dropLast(1) else text) + "x"
+    val rounded = (speed * 100).roundToInt() / 100f
+    val text = if (rounded % 1f == 0f) {
+        rounded.toInt().toString()
+    } else {
+        "%.2f".format(rounded).trimEnd('0').trimEnd('.')
+    }
+    return text + "x"
+}
+
+/** 46dp glass circle with the tactile rubber-band press/drag physics. */
+@Composable
+private fun GlassCircleAction(
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    active: Boolean = false,
+    size: Dp = 46.dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    // Exactly the Home Screen button: LiquidButton = glassGesture + liquidGlass sharing one
+    // GlassInteractionState, so press squash, drag stretch and spring-back are identical.
+    LiquidButton(
+        backdrop = backdrop,
+        quality = quality,
+        modifier = modifier,
+        size = size,
+        onClick = onClick
+    ) {
+        if (active) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(CircleShape)
+                    .background(
+                        if (GlassTheme.isDark) {
+                            Color.White.copy(alpha = 0.22f)
+                        } else {
+                            Color.Black.copy(alpha = 0.14f)
+                        }
+                    )
+            )
+        }
+        content()
+    }
 }
 
 @Composable
@@ -1700,76 +1732,155 @@ private fun SpeedPill(
     }
 }
 
+/**
+ * Floating speed card: live readout, reset, a snapping glass slider and presets.
+ *
+ * Every slider move calls [onSpeedChange], which applies the speed to the player and
+ * persists it immediately.
+ */
 @Composable
-private fun SpeedSelectorRow(
+private fun SpeedPopoverCard(
     speed: Float,
-    onSelect: (Float) -> Unit,
+    onSpeedChange: (Float) -> Unit,
     backdrop: Backdrop,
     quality: GlassQuality,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .liquidGlass(backdrop, quality, RoundedCornerShape(20.dp), radius = 18.dp)
+            // High-contrast frosted backing: text and slider stay legible over video.
+            .background(
+                if (GlassTheme.isDark) {
+                    Color(0xFF141416).copy(alpha = 0.82f)
+                } else {
+                    Color(0xFFFFFFFF).copy(alpha = 0.88f)
+                }
+            )
+            .padding(14.dp)
     ) {
-        SPEED_OPTIONS.forEach { option ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Playback Speed",
+                style = MaterialTheme.typography.titleMedium,
+                color = Mist,
+                modifier = Modifier.weight(1f)
+            )
+            Text(formatSpeed(speed), style = MaterialTheme.typography.titleMedium, color = Accent)
+            Spacer(Modifier.width(10.dp))
             Box(
                 Modifier
-                    .padding(horizontal = 2.dp)
                     .clip(CircleShape)
-                    .liquidGlass(backdrop, quality, CircleShape, radius = 10.dp)
-                    .clickable { onSelect(option) }
-                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                    .background(GlassTheme.overlay(0.08f))
+                    .clickable { onSpeedChange(1.0f) }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Text(
-                    formatSpeed(option),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (option == speed) Accent else MistDim
-                )
+                Text("Reset", style = MaterialTheme.typography.labelSmall, color = MistDim)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        SpeedSlider(
+            speed = speed,
+            onSpeedChange = onSpeedChange
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SPEED_OPTIONS.forEach { option ->
+                val selected = abs(option - speed) < 0.001f
+                val interaction = rememberGlassInteraction()
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .glassGesture(interaction, onClick = { onSpeedChange(option) })
+                        .liquidGlass(
+                            backdrop,
+                            quality,
+                            CircleShape,
+                            radius = 9.dp,
+                            interaction = interaction
+                        )
+                        .background(
+                            if (selected) Accent.copy(alpha = 0.16f) else Color.Transparent
+                        )
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        formatSpeed(option),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) Accent else MistDim
+                    )
+                }
             }
         }
     }
 }
 
-/** VLC-style Audio / Video mode switch for MP4s. */
+/** 0.5x..2.0x Apple-style scrubber: 4dp track, glowing fill and a scaling glass thumb. */
 @Composable
-private fun AudioVideoToggle(
-    audioMode: Boolean,
-    onModeChange: (Boolean) -> Unit,
-    backdrop: Backdrop,
-    quality: GlassQuality,
-    modifier: Modifier = Modifier
+private fun SpeedSlider(
+    speed: Float,
+    onSpeedChange: (Float) -> Unit
 ) {
-    Row(
-        modifier
-            .clip(CircleShape)
-            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        listOf(true to "Audio", false to "Video").forEach { (audio, label) ->
-            val active = audioMode == audio
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(if (active) GlassTheme.overlay(0.16f) else Color.Transparent)
-                    .clickable { onModeChange(audio) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (audio) {
-                    MusicNoteGlyph(tint = if (active) Mist else MistDim, size = 12)
-                } else {
-                    VideoGlyph(tint = if (active) Mist else MistDim, size = 12)
+    val fraction = ((speed - 0.5f) / 1.5f).coerceIn(0f, 1f)
+    var isDraggingSpeed by remember { mutableStateOf(false) }
+    val barHeight by animateDpAsState(
+        targetValue = if (isDraggingSpeed) 14.dp else 6.dp,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
+        label = "speedBarHeight"
+    )
+    val activeFill = if (GlassTheme.isDark) Color.White else Color.Black
+    val trackColor = if (GlassTheme.isDark) {
+        Color.White.copy(alpha = 0.22f)
+    } else {
+        Color.Black.copy(alpha = 0.14f)
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isDraggingSpeed = true
+                    val width = size.width.toFloat().coerceAtLeast(1f)
+                    fun update(x: Float) {
+                        val f = (x / width).coerceIn(0f, 1f)
+                        val raw = 0.5f + f * 1.5f
+                        onSpeedChange(
+                            ((raw / 0.05f).roundToInt() * 0.05f).coerceIn(0.5f, 2.0f)
+                        )
+                    }
+                    update(down.position.x)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        update(change.position.x)
+                    }
+                    isDraggingSpeed = false
                 }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (active) Mist else MistDim
-                )
-            }
-        }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(barHeight)
+                .clip(CircleShape)
+                .background(trackColor)
+        )
+        Box(
+            Modifier
+                .fillMaxWidth(fraction)
+                .height(barHeight)
+                .clip(CircleShape)
+                .background(activeFill)
+        )
     }
 }

@@ -4,6 +4,8 @@
 
     <!-- Read local audio: READ_MEDIA_AUDIO on Android 13+, READ_EXTERNAL_STORAGE below that. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Experimental video mode: MP4 discovery in the separate Videos tab only. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />

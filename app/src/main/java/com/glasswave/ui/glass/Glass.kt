@@ -3,6 +3,7 @@
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -33,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.glasswave.data.GlassQuality
 import com.glasswave.ui.theme.GlassTheme
 import com.glasswave.ui.theme.Mist
@@ -227,6 +231,79 @@ fun Modifier.liquidGlass(
     )
 }
 
+/**
+ * Tactile press + free rubber-band drag physics for glass buttons.
+ *
+ * One gesture detector handles tap and drag (no stacked clickable), capturing and consuming
+ * pointers in the Initial pass so a parent sheet's swipe-to-dismiss can never hijack a
+ * button drag. The button follows the finger anywhere on screen while held, then springs
+ * back to rest. Layout bounds never move: the transform lives in a draw-phase graphicsLayer
+ * that is applied *before* liquidGlass, so the whole lens, rim and icon travel together.
+ */
+@Composable
+fun Modifier.liquidGlassInteractive(
+    onClick: () -> Unit,
+    enabled: Boolean = true
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val scale = remember { Animatable(1f) }
+    val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    return this
+        .zIndex(if (isDragging) 10f else 0f)
+        .graphicsLayer {
+            translationX = dragOffset.value.x
+            translationY = dragOffset.value.y
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial
+                )
+                if (!currentEnabled) return@awaitEachGesture
+                isDragging = true
+                scope.launch { scale.animateTo(0.94f, spring(0.55f, 360f)) }
+
+                var total = Offset.Zero
+                var canceled = false
+                var change = down
+                while (change.pressed) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val next = event.changes.firstOrNull { it.id == down.id }
+                    if (next == null) {
+                        canceled = true
+                        break
+                    }
+                    if (next.positionChange() != Offset.Zero) {
+                        total += next.positionChange()
+                        // Unrestricted follow, and the touch is claimed so the sheet
+                        // behind cannot scroll or dismiss while dragging a button.
+                        next.consume()
+                        scope.launch { dragOffset.snapTo(total) }
+                    }
+                    change = next
+                }
+
+                isDragging = false
+                val tapped = !canceled && total.getDistance() <= viewConfiguration.touchSlop
+                scope.launch {
+                    launch {
+                        scale.animateTo(1.06f, spring(0.55f, 360f))
+                        scale.animateTo(1f, spring(0.52f, 340f))
+                    }
+                    launch { dragOffset.animateTo(Offset.Zero, spring(0.55f, 280f)) }
+                }
+                if (tapped) currentOnClick()
+            }
+        }
+}
+
 /** Rounded, padded glass container with optional tap handling. */
 @Composable
 fun GlassCard(
@@ -345,7 +422,10 @@ fun LiquidGlassTabBar(
     backdrop: Backdrop,
     quality: GlassQuality,
     compact: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    height: Dp = 48.dp,
+    dropletRestHeight: Dp = 42.dp,
+    dropletActiveHeight: Dp = 56.dp
 ) {
     if (tabs.isEmpty()) return
     val density = LocalDensity.current
@@ -359,7 +439,7 @@ fun LiquidGlassTabBar(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(height)
             // The droplet is taller than the track, so nothing here may clip it.
             .graphicsLayer { clip = false }
     ) {
@@ -386,7 +466,7 @@ fun LiquidGlassTabBar(
         val dropletWidth = with(density) { dropletWidthPx.toDp() }
         // 42dp inside the 48dp track, bulging to 56dp (4dp above and below) while touched.
         val dropletHeight by animateDpAsState(
-            targetValue = if (dropletActive) 56.dp else 42.dp,
+            targetValue = if (dropletActive) dropletActiveHeight else dropletRestHeight,
             animationSpec = spring(dampingRatio = 0.62f, stiffness = 340f),
             label = "dropletHeight"
         )

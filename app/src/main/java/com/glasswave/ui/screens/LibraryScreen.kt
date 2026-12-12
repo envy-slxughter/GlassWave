@@ -1,6 +1,8 @@
 ﻿package com.glasswave.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -10,6 +12,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -21,6 +25,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -68,18 +74,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -87,6 +100,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import com.glasswave.data.AlbumGroup
 import com.glasswave.data.ArtistGroup
 import com.glasswave.data.GlassQuality
@@ -101,6 +117,8 @@ import com.glasswave.ui.glass.CloseGlyph
 import com.glasswave.ui.glass.GlassSearchField
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
+import com.glasswave.ui.glass.glassGesture
+import com.glasswave.ui.glass.rememberGlassInteraction
 import com.glasswave.ui.glass.LiquidGlassTabBar
 import com.glasswave.ui.glass.SearchGlyph
 import com.glasswave.ui.glass.ShuffleGlyph
@@ -119,6 +137,7 @@ import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -138,6 +157,82 @@ enum class LibrarySection(val label: String) {
 
 /** Videos tab layout: VLC-style folder grid or one flat list. */
 private enum class VideoView { Folders, All }
+
+/**
+ * Free-drag spring physics for the Videos tab's glass buttons.
+ *
+ * The transform is the outermost modifier (zIndex + graphicsLayer applied before
+ * clip/liquidGlass), so the whole capsule, specular rim and label travel together. Drag
+ * deltas are captured and consumed in the Initial pass so list scrolling can never steal
+ * the gesture, while a clean tap still fires [onClick].
+ */
+@Composable
+private fun Modifier.videoGlassDrag(onClick: () -> Unit): Modifier {
+    val scope = rememberCoroutineScope()
+    val currentOnClick by rememberUpdatedState(onClick)
+    val scale = remember { Animatable(1f) }
+    val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var isDragging by remember { mutableStateOf(false) }
+    // Calm return: well damped with no slingshot past rest, like the Settings/Search circles.
+    val settle = spring<Offset>(
+        dampingRatio = 0.72f,
+        stiffness = 380f,
+        visibilityThreshold = Offset(0.5f, 0.5f)
+    )
+    val scaleSettle = spring<Float>(dampingRatio = 0.72f, stiffness = 380f)
+
+    return this
+        .zIndex(if (isDragging) 20f else 0f)
+        .graphicsLayer {
+            translationX = dragOffset.value.x
+            translationY = dragOffset.value.y
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial
+                )
+                isDragging = true
+                // Gentle press dip, never a dramatic squash.
+                scope.launch { scale.animateTo(0.96f, scaleSettle) }
+
+                var total = Offset.Zero
+                var canceled = false
+                var change = down
+                while (change.pressed) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val next = event.changes.firstOrNull { it.id == down.id }
+                    if (next == null) {
+                        canceled = true
+                        break
+                    }
+                    val delta = next.positionChange()
+                    if (delta != Offset.Zero) {
+                        // Light resistance: the pill trails the finger instead of matching it.
+                        total += delta * 0.45f
+                        next.consume()
+                        scope.launch { dragOffset.snapTo(total) }
+                    }
+                    change = next
+                }
+
+                isDragging = false
+                val tapped = !canceled && total.getDistance() <= viewConfiguration.touchSlop
+                scope.launch {
+                    launch {
+                        // Subtle pop, capped at 1.03x, then settle.
+                        scale.animateTo(1.03f, scaleSettle)
+                        scale.animateTo(1f, scaleSettle)
+                    }
+                    launch { dragOffset.animateTo(Offset.Zero, settle) }
+                }
+                if (tapped) currentOnClick()
+            }
+        }
+}
 
 @Composable
 fun LibraryScreen(
@@ -201,7 +296,42 @@ fun LibraryScreen(
 
     var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var videosLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(experimentalVideoMode, importedVideoUris) {
+
+    // Device video access: READ_MEDIA_VIDEO on Android 13+, READ_EXTERNAL_STORAGE below.
+    val videoPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_VIDEO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    var videoPermissionGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, videoPermission) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var videoPermissionDenied by remember { mutableStateOf(false) }
+    var videoScanKey by remember { mutableStateOf(0) }
+    val videoPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        videoPermissionGranted = granted
+        videoPermissionDenied = !granted
+        // Re-scan the video collection immediately once access is granted.
+        if (granted) videoScanKey++
+    }
+    // Ask when experimental mode is enabled, and again when the Videos tab is opened.
+    LaunchedEffect(experimentalVideoMode, section) {
+        if (experimentalVideoMode && !videoPermissionGranted && !videoPermissionDenied) {
+            videoPermissionLauncher.launch(videoPermission)
+        }
+    }
+
+    LaunchedEffect(
+        experimentalVideoMode,
+        importedVideoUris,
+        videoScanKey,
+        videoPermissionGranted
+    ) {
         if (!experimentalVideoMode) return@LaunchedEffect
         videosLoading = true
         videos = loadVideos(context, importedVideoUris)
@@ -414,37 +544,56 @@ fun LibraryScreen(
 
                             item(key = "videos-controls", contentType = "videos") {
                                 Row(
-                                    Modifier.fillMaxWidth(),
+                                    Modifier
+                                        .fillMaxWidth()
+                                        // Droplets may travel past the row while dragged.
+                                        .graphicsLayer { clip = false },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    VideoSegment(
+                                    VideoGlassPill(
                                         label = "Folders",
-                                        selected = openFolder == null &&
-                                            videosView == VideoView.Folders,
                                         onClick = {
                                             videosView = VideoView.Folders
                                             openFolder = null
                                         },
                                         backdrop = appBackdrop,
-                                        quality = quality
-                                    )
-                                    VideoSegment(
-                                        label = "All Videos",
+                                        quality = quality,
                                         selected = openFolder == null &&
-                                            videosView == VideoView.All,
+                                            videosView == VideoView.Folders
+                                    )
+                                    VideoGlassPill(
+                                        label = "All Videos",
                                         onClick = {
                                             videosView = VideoView.All
                                             openFolder = null
                                         },
                                         backdrop = appBackdrop,
-                                        quality = quality
+                                        quality = quality,
+                                        selected = openFolder == null &&
+                                            videosView == VideoView.All
                                     )
                                     Spacer(Modifier.weight(1f))
-                                    AddMp4Pill(
+                                    VideoGlassPill(
+                                        label = "＋ MP4",
                                         onClick = { videoPicker.launch(arrayOf("video/mp4")) },
                                         backdrop = appBackdrop,
-                                        quality = quality
+                                        quality = quality,
+                                        tint = Accent
+                                    )
+                                }
+                            }
+
+                            if (!videoPermissionGranted) {
+                                item(key = "videos-permission", contentType = "videos") {
+                                    VideoGlassPill(
+                                        label = "Grant Video Access",
+                                        onClick = {
+                                            videoPermissionLauncher.launch(videoPermission)
+                                        },
+                                        backdrop = appBackdrop,
+                                        quality = quality,
+                                        tint = Accent
                                     )
                                 }
                             }
@@ -809,48 +958,33 @@ fun LibraryScreen(
         }
     }
 
-    /** Compact glass "+ Add MP4" pill for the Videos toolbar. */
+    /** Glass pill for the Videos toolbar, using the Home Screen button interaction. */
     @Composable
-    private fun AddMp4Pill(
-        onClick: () -> Unit,
-        backdrop: Backdrop,
-        quality: GlassQuality
-    ) {
-        Box(
-            Modifier
-                .clip(CircleShape)
-                .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-        ) {
-            Text(
-                "＋ MP4",
-                style = MaterialTheme.typography.labelSmall,
-                color = Accent
-            )
-        }
-    }
-
-    /** Folders / All Videos segmented control. */
-    @Composable
-    private fun VideoSegment(
+    private fun VideoGlassPill(
         label: String,
-        selected: Boolean,
         onClick: () -> Unit,
         backdrop: Backdrop,
-        quality: GlassQuality
+        quality: GlassQuality,
+        selected: Boolean = false,
+        tint: Color = if (selected) Accent else MistDim
     ) {
+        // Outermost transform: the whole capsule and label travel together.
         Box(
             Modifier
+                .height(38.dp)
+                .videoGlassDrag(onClick)
                 .clip(CircleShape)
                 .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 7.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
             Text(
                 label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) Accent else MistDim
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = tint
             )
         }
     }
@@ -903,13 +1037,18 @@ fun LibraryScreen(
         backdrop: Backdrop,
         quality: GlassQuality
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.graphicsLayer { clip = false },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Box(
                 Modifier
+                    .size(42.dp)
+                    .videoGlassDrag(onBack)
                     .clip(CircleShape)
-                    .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
-                    .clickable(onClick = onBack)
-                    .padding(8.dp)
+                    .liquidGlass(backdrop, quality, CircleShape, radius = 14.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -918,7 +1057,6 @@ fun LibraryScreen(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     name,
