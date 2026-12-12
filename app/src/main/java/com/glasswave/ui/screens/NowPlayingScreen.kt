@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -115,11 +116,14 @@ import com.glasswave.ui.glass.FullscreenGlyph
 import com.glasswave.ui.glass.ScreenRotationGlyph
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
+import com.glasswave.ui.glass.MusicNoteGlyph
 import com.glasswave.ui.glass.RepeatGlyph
 import com.glasswave.ui.glass.ShuffleGlyph
 import com.glasswave.ui.glass.SongArtwork
 import com.glasswave.ui.glass.TransportGlyph
 import com.glasswave.ui.glass.TransportPill
+import com.glasswave.ui.glass.VideoGlyph
+import com.glasswave.ui.glass.VideoThumbnail
 import com.glasswave.ui.glass.glassGesture
 import com.glasswave.ui.glass.liquidGlass
 import com.glasswave.ui.glass.rememberGlassInteraction
@@ -157,6 +161,9 @@ fun NowPlayingScreen(
     queueOpen: Boolean,
     onOpenQueue: () -> Unit,
     player: Player?,
+    playbackSpeed: Float,
+    showSongSpeedControl: Boolean,
+    onSpeedChange: (Float) -> Unit,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -165,6 +172,10 @@ fun NowPlayingScreen(
     var optimisticPlaying by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(state.playWhenReady) { optimisticPlaying = null }
     val playing = optimisticPlaying ?: state.playWhenReady
+
+    // Speed selector and VLC-style "play video as audio" mode.
+    var showSpeedSelector by remember { mutableStateOf(false) }
+    var videoPlayAsAudio by remember { mutableStateOf(false) }
 
     // Slide the sheet in with a graphicsLayer translation (no layout offset changes).
     var appeared by remember { mutableStateOf(false) }
@@ -207,6 +218,8 @@ fun NowPlayingScreen(
             onPrevious = onPrevious,
             onToggleRepeatOne = onToggleRepeatOne,
             onExit = { isVideoFullscreen = false },
+            playbackSpeed = playbackSpeed,
+            onSpeedChange = onSpeedChange,
             backdrop = backdrop,
             quality = quality
         )
@@ -315,15 +328,28 @@ fun NowPlayingScreen(
                     .fillMaxSize()
                     .layerBackdrop(artBackdrop)
             ) {
-                SongArtwork(
-                    trackId = state.trackId,
-                    uri = state.artworkUri,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(55.dp),
-                    contentScale = ContentScale.Crop,
-                    maxPx = 720
-                )
+                val videoUri = state.videoUri
+                if (state.isVideo && videoPlayAsAudio && videoUri != null) {
+                    // VLC-style "play as audio": show the video's frame instead of the
+                    // surface, while the MP4 keeps playing.
+                    VideoThumbnail(
+                        uri = videoUri,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(55.dp),
+                        maxPx = 720
+                    )
+                } else {
+                    SongArtwork(
+                        trackId = state.trackId,
+                        uri = state.artworkUri,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(55.dp),
+                        contentScale = ContentScale.Crop,
+                        maxPx = 720
+                    )
+                }
             }
             // Theme-matching scrim, shared with the library background.
             Box(
@@ -401,7 +427,29 @@ fun NowPlayingScreen(
                                 }
                         )
                     }
+                    if (state.isVideo || showSongSpeedControl) {
+                        Spacer(Modifier.width(8.dp))
+                        SpeedPill(
+                            speed = playbackSpeed,
+                            onClick = { showSpeedSelector = !showSpeedSelector },
+                            backdrop = controlsBackdrop,
+                            quality = quality
+                        )
+                    }
                 }
+            }
+
+            if (showSpeedSelector && (state.isVideo || showSongSpeedControl)) {
+                Spacer(Modifier.height(10.dp))
+                SpeedSelectorRow(
+                    speed = playbackSpeed,
+                    onSelect = { speed ->
+                        onSpeedChange(speed)
+                        showSpeedSelector = false
+                    },
+                    backdrop = controlsBackdrop,
+                    quality = quality
+                )
             }
 
             Spacer(Modifier.weight(0.6f))
@@ -437,17 +485,26 @@ fun NowPlayingScreen(
                     }
             ) {
                 if (state.isVideo) {
-                    // MP4 from the Videos tab: play it inline instead of showing a cover.
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                        },
-                        update = { view -> view.player = player },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    val videoUri = state.videoUri
+                    if (videoPlayAsAudio && videoUri != null) {
+                        VideoThumbnail(
+                            uri = videoUri,
+                            modifier = Modifier.fillMaxSize(),
+                            maxPx = 900
+                        )
+                    } else {
+                        // MP4 from the Videos tab: play it inline instead of showing a cover.
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    useController = false
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                            },
+                            update = { view -> view.player = player },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else {
                     SongArtwork(
                         trackId = state.trackId,
@@ -455,6 +512,18 @@ fun NowPlayingScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                         maxPx = 900
+                    )
+                }
+
+                if (state.isVideo) {
+                    AudioVideoToggle(
+                        audioMode = videoPlayAsAudio,
+                        onModeChange = { videoPlayAsAudio = it },
+                        backdrop = controlsBackdrop,
+                        quality = quality,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
                     )
                 }
 
@@ -865,21 +934,22 @@ fun QueueOverlay(
 
     // Snapshot of the upcoming items, kept in sync with ExoPlayer's timeline.
     val upcomingQueue = remember { mutableStateListOf<QueueEntry>() }
-    var draggedMediaUri by remember { mutableStateOf<String?>(null) }
+    var isDraggingQueueItem by remember { mutableStateOf(false) }
+    var draggedUid by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableStateOf(0f) }
 
-    LaunchedEffect(queue, draggedMediaUri) {
-        // During a drag the local list is authoritative; re-sync when it ends.
-        if (draggedMediaUri != null) return@LaunchedEffect
+    LaunchedEffect(queue, isDraggingQueueItem) {
+        // While dragging, the local list is authoritative: a player timeline refresh
+        // must never overwrite or freeze it mid-gesture.
+        if (isDraggingQueueItem) return@LaunchedEffect
         upcomingQueue.clear()
         upcomingQueue.addAll(queue.entries.filter { it.index > queue.currentIndex })
     }
 
     /** Swaps adjacent rows and commits each swap to ExoPlayer in the same update. */
-    fun handleDrag(deltaY: Float) {
-        val mediaUri = draggedMediaUri ?: return
+    fun handleDrag(uid: String, deltaY: Float) {
         dragOffsetY += deltaY
-        var currentIndex = upcomingQueue.indexOfFirst { it.mediaId == mediaUri }
+        var currentIndex = upcomingQueue.indexOfFirst { it.uid == uid }
         if (currentIndex < 0) return
         val baseOffset = queue.currentIndex + 1
 
@@ -902,9 +972,9 @@ fun QueueOverlay(
     }
 
     // Edge auto-scroll while dragging near the top or bottom of the viewport.
-    LaunchedEffect(draggedMediaUri, dragOffsetY) {
-        val mediaUri = draggedMediaUri ?: return@LaunchedEffect
-        val index = upcomingQueue.indexOfFirst { it.mediaId == mediaUri }
+    LaunchedEffect(draggedUid, dragOffsetY) {
+        val uid = draggedUid ?: return@LaunchedEffect
+        val index = upcomingQueue.indexOfFirst { it.uid == uid }
         if (index < 0) return@LaunchedEffect
         val info = lazyListState.layoutInfo
         val item = info.visibleItemsInfo.firstOrNull { it.index == index }
@@ -1034,10 +1104,10 @@ fun QueueOverlay(
                             .clipToBounds(),
                         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                         // The handle owns vertical drags: the list must not scroll too.
-                        userScrollEnabled = draggedMediaUri == null
+                        userScrollEnabled = !isDraggingQueueItem
                     ) {
-                        items(upcomingQueue, key = { it.mediaId }) { entry ->
-                            val dragging = draggedMediaUri == entry.mediaId
+                        items(upcomingQueue, key = { it.uid }) { entry ->
+                            val dragging = draggedUid == entry.uid
                             QueueRow(
                                 entry = entry,
                                 dragging = dragging,
@@ -1052,13 +1122,15 @@ fun QueueOverlay(
                                 onJump = { onJump(entry.index) },
                                 onRemove = { onRemove(entry.index) },
                                 onDragStart = {
-                                    draggedMediaUri = entry.mediaId
+                                    isDraggingQueueItem = true
+                                    draggedUid = entry.uid
                                     dragOffsetY = 0f
                                 },
-                                onDrag = { handleDrag(it) },
+                                onDrag = { handleDrag(entry.uid, it) },
                                 onDragEnd = {
                                     // Swaps are already committed to the player: just clear.
-                                    draggedMediaUri = null
+                                    isDraggingQueueItem = false
+                                    draggedUid = null
                                     dragOffsetY = 0f
                                 }
                             )
@@ -1141,18 +1213,29 @@ private fun QueueRow(
         }
         Box(
             Modifier
-                .size(40.dp)
-                // Keyed ONLY on the stable media id: swapping rows mid-drag must never
-                // cancel the active gesture.
-                .pointerInput(entry.mediaId) {
+                .size(48.dp)
+                // Keyed ONLY on the stable uid: swapping rows mid-drag must never cancel
+                // the active gesture.
+                .pointerInput(entry.uid) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
+                        // Claim the touch in the Initial pass, before LazyColumn or the
+                        // swipe-to-dismiss detector can turn it into something else.
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial
+                        )
+                        down.consume()
                         onDragStart()
-                        // Claim the gesture before the LazyColumn/sheet can turn it
-                        // into a scroll.
-                        verticalDrag(down.id) { change ->
-                            change.consume()
-                            onDrag(change.positionChange().y)
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) {
+                                pressed = false
+                            } else {
+                                change.consume()
+                                onDrag(change.positionChange().y)
+                            }
                         }
                         onDragEnd()
                     }
@@ -1334,11 +1417,14 @@ private fun VideoFullscreen(
     onPrevious: () -> Unit,
     onToggleRepeatOne: () -> Unit,
     onExit: () -> Unit,
+    playbackSpeed: Float,
+    onSpeedChange: (Float) -> Unit,
     backdrop: Backdrop,
     quality: GlassQuality
 ) {
     val activity = LocalContext.current as? Activity
     var showControls by remember { mutableStateOf(true) }
+    var showSpeedSelector by remember { mutableStateOf(false) }
     var landscape by remember {
         mutableStateOf(
             activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1472,6 +1558,13 @@ private fun VideoFullscreen(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(10.dp))
+                    SpeedPill(
+                        speed = playbackSpeed,
+                        onClick = { showSpeedSelector = !showSpeedSelector },
+                        backdrop = backdrop,
+                        quality = quality
+                    )
+                    Spacer(Modifier.width(8.dp))
                     FullscreenPill(
                         onClick = onToggleRepeatOne,
                         backdrop = backdrop,
@@ -1504,6 +1597,21 @@ private fun VideoFullscreen(
                             color = Mist
                         )
                     }
+                }
+
+                if (showSpeedSelector) {
+                    SpeedSelectorRow(
+                        speed = playbackSpeed,
+                        onSelect = {
+                            onSpeedChange(it)
+                            showSpeedSelector = false
+                        },
+                        backdrop = backdrop,
+                        quality = quality,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 76.dp)
+                    )
                 }
 
                 Column(
@@ -1564,4 +1672,104 @@ private fun FullscreenPill(
         verticalAlignment = Alignment.CenterVertically,
         content = content
     )
+}
+
+private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+/** "1.0x", "1.25x", ... */
+private fun formatSpeed(speed: Float): String {
+    val text = "%.2f".format(speed)
+    return (if (text.endsWith("0")) text.dropLast(1) else text) + "x"
+}
+
+@Composable
+private fun SpeedPill(
+    speed: Float,
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality
+) {
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(formatSpeed(speed), style = MaterialTheme.typography.labelSmall, color = Mist)
+    }
+}
+
+@Composable
+private fun SpeedSelectorRow(
+    speed: Float,
+    onSelect: (Float) -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SPEED_OPTIONS.forEach { option ->
+            Box(
+                Modifier
+                    .padding(horizontal = 2.dp)
+                    .clip(CircleShape)
+                    .liquidGlass(backdrop, quality, CircleShape, radius = 10.dp)
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = 7.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    formatSpeed(option),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (option == speed) Accent else MistDim
+                )
+            }
+        }
+    }
+}
+
+/** VLC-style Audio / Video mode switch for MP4s. */
+@Composable
+private fun AudioVideoToggle(
+    audioMode: Boolean,
+    onModeChange: (Boolean) -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier
+            .clip(CircleShape)
+            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(true to "Audio", false to "Video").forEach { (audio, label) ->
+            val active = audioMode == audio
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (active) GlassTheme.overlay(0.16f) else Color.Transparent)
+                    .clickable { onModeChange(audio) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (audio) {
+                    MusicNoteGlyph(tint = if (active) Mist else MistDim, size = 12)
+                } else {
+                    VideoGlyph(tint = if (active) Mist else MistDim, size = 12)
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) Mist else MistDim
+                )
+            }
+        }
+    }
 }

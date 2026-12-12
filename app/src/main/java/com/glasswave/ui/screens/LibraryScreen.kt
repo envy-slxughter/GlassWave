@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -90,8 +91,10 @@ import com.glasswave.data.AlbumGroup
 import com.glasswave.data.ArtistGroup
 import com.glasswave.data.GlassQuality
 import com.glasswave.data.Track
+import com.glasswave.data.VideoFolder
 import com.glasswave.data.VideoItem
 import com.glasswave.data.loadVideos
+import com.glasswave.data.toVideoFolders
 import com.glasswave.ui.LibraryState
 import com.glasswave.ui.glass.ChevronGlyph
 import com.glasswave.ui.glass.CloseGlyph
@@ -103,6 +106,7 @@ import com.glasswave.ui.glass.SearchGlyph
 import com.glasswave.ui.glass.ShuffleGlyph
 import com.glasswave.ui.glass.SongArtwork
 import com.glasswave.ui.glass.TransportGlyph
+import com.glasswave.ui.glass.VideoThumbnail
 import com.glasswave.ui.glass.entrance
 import com.glasswave.ui.glass.liquidGlass
 import com.glasswave.ui.glass.pressScale
@@ -131,6 +135,9 @@ enum class LibrarySection(val label: String) {
     // Only shown when experimental video mode is enabled; never mixes with Songs.
     Videos("Videos")
 }
+
+/** Videos tab layout: VLC-style folder grid or one flat list. */
+private enum class VideoView { Folders, All }
 
 @Composable
 fun LibraryScreen(
@@ -200,6 +207,13 @@ fun LibraryScreen(
         videos = loadVideos(context, importedVideoUris)
         videosLoading = false
     }
+
+    // VLC-style folder browser state for the Videos tab.
+    val videoFolders = remember(videos) { videos.toVideoFolders() }
+    var videosView by rememberSaveable { mutableStateOf(VideoView.Folders) }
+    var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    // Folder detail behaves like its own screen: system back returns to the grid.
+    BackHandler(enabled = openFolder != null) { openFolder = null }
 
     // System back / swipe-back leaves search instead of closing the app.
     BackHandler(enabled = isSearching) {
@@ -394,27 +408,113 @@ fun LibraryScreen(
                         }
 
                         LibrarySection.Videos -> {
-                            item(key = "videos-add", contentType = "videos") {
-                                VideoImportRow(
-                                    onClick = { videoPicker.launch(arrayOf("video/mp4")) },
-                                    backdrop = appBackdrop,
-                                    quality = quality
-                                )
+                            val folderVideos = videoFolders
+                                .firstOrNull { it.key == openFolder }?.videos
+                                ?: emptyList()
+
+                            item(key = "videos-controls", contentType = "videos") {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    VideoSegment(
+                                        label = "Folders",
+                                        selected = openFolder == null &&
+                                            videosView == VideoView.Folders,
+                                        onClick = {
+                                            videosView = VideoView.Folders
+                                            openFolder = null
+                                        },
+                                        backdrop = appBackdrop,
+                                        quality = quality
+                                    )
+                                    VideoSegment(
+                                        label = "All Videos",
+                                        selected = openFolder == null &&
+                                            videosView == VideoView.All,
+                                        onClick = {
+                                            videosView = VideoView.All
+                                            openFolder = null
+                                        },
+                                        backdrop = appBackdrop,
+                                        quality = quality
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    AddMp4Pill(
+                                        onClick = { videoPicker.launch(arrayOf("video/mp4")) },
+                                        backdrop = appBackdrop,
+                                        quality = quality
+                                    )
+                                }
                             }
-                            item(key = "videos-label", contentType = "label") {
-                                SectionLabel(
-                                    if (videosLoading) "Loading videos" else "${videos.size} videos"
-                                )
-                            }
-                            itemsIndexed(
-                                items = videos,
-                                key = { _, video -> "video-${video.key}" },
-                                contentType = { _, _ -> "video" }
-                            ) { index, video ->
-                                VideoRow(
-                                    video = video,
-                                    onClick = { onPlayVideo(videos, index) }
-                                )
+
+                            when {
+                                openFolder != null -> {
+                                    item(key = "videos-folder-header", contentType = "label") {
+                                        FolderHeader(
+                                            name = videoFolders
+                                                .firstOrNull { it.key == openFolder }
+                                                ?.name ?: "Videos",
+                                            count = folderVideos.size,
+                                            onBack = { openFolder = null },
+                                            backdrop = appBackdrop,
+                                            quality = quality
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        items = folderVideos,
+                                        key = { _, video -> "video-${video.key}" },
+                                        contentType = { _, _ -> "video" }
+                                    ) { index, video ->
+                                        VideoRow(
+                                            video = video,
+                                            onClick = { onPlayVideo(folderVideos, index) }
+                                        )
+                                    }
+                                }
+                                videosView == VideoView.Folders -> {
+                                    item(key = "videos-label", contentType = "label") {
+                                        SectionLabel(
+                                            if (videosLoading) {
+                                                "Loading videos"
+                                            } else {
+                                                "${videoFolders.size} folders"
+                                            }
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        items = videoFolders,
+                                        key = { _, folder -> "folder-${folder.key}" },
+                                        contentType = { _, _ -> "folder" }
+                                    ) { _, folder ->
+                                        FolderRow(
+                                            folder = folder,
+                                            onClick = { openFolder = folder.key }
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    item(key = "videos-label", contentType = "label") {
+                                        SectionLabel(
+                                            if (videosLoading) {
+                                                "Loading videos"
+                                            } else {
+                                                "${videos.size} videos"
+                                            }
+                                        )
+                                    }
+                                    itemsIndexed(
+                                        items = videos,
+                                        key = { _, video -> "video-${video.key}" },
+                                        contentType = { _, _ -> "video" }
+                                    ) { index, video ->
+                                        VideoRow(
+                                            video = video,
+                                            onClick = { onPlayVideo(videos, index) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -709,26 +809,130 @@ fun LibraryScreen(
         }
     }
 
-    /** Glass "+ Add MP4" row shown at the top of the Videos tab. */
+    /** Compact glass "+ Add MP4" pill for the Videos toolbar. */
     @Composable
-    private fun VideoImportRow(
+    private fun AddMp4Pill(
         onClick: () -> Unit,
         backdrop: Backdrop,
         quality: GlassQuality
     ) {
         Box(
             Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .liquidGlass(backdrop, quality, RoundedCornerShape(14.dp), radius = 12.dp)
+                .clip(CircleShape)
+                .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 13.dp)
+                .padding(horizontal = 12.dp, vertical = 7.dp)
         ) {
             Text(
-                "＋  Add MP4",
-                style = MaterialTheme.typography.titleMedium,
+                "＋ MP4",
+                style = MaterialTheme.typography.labelSmall,
                 color = Accent
             )
+        }
+    }
+
+    /** Folders / All Videos segmented control. */
+    @Composable
+    private fun VideoSegment(
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit,
+        backdrop: Backdrop,
+        quality: GlassQuality
+    ) {
+        Box(
+            Modifier
+                .clip(CircleShape)
+                .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) Accent else MistDim
+            )
+        }
+    }
+
+    /** VLC-style folder card: preview frame, folder name and video count. */
+    @Composable
+    private fun FolderRow(folder: VideoFolder, onClick: () -> Unit) {
+        val preview = folder.videos.firstOrNull()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (preview != null) {
+                VideoThumbnail(
+                    uri = preview.thumbnailUri ?: preview.uri,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    folder.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Mist,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${folder.videos.size} videos",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MistDim
+                )
+            }
+            ChevronGlyph(tint = MistDim, down = false)
+        }
+    }
+
+    /** Back button + folder title for the drilled-in folder list. */
+    @Composable
+    private fun FolderHeader(
+        name: String,
+        count: Int,
+        onBack: () -> Unit,
+        backdrop: Backdrop,
+        quality: GlassQuality
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+                    .clickable(onClick = onBack)
+                    .padding(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Mist,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Mist,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "$count videos",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MistDim
+                )
+            }
         }
     }
 
@@ -764,45 +968,6 @@ fun LibraryScreen(
                 )
             }
             TransportGlyph(GlyphType.Play, MistDim, size = 18)
-        }
-    }
-
-    /** Video frame thumbnail with a play-glyph fallback. */
-    @Composable
-    private fun VideoThumbnail(uri: Uri, modifier: Modifier = Modifier) {
-        val context = LocalContext.current
-        val bitmap by produceState<Bitmap?>(initialValue = null, uri) {
-            value = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        context.contentResolver.loadThumbnail(uri, Size(256, 256), null)
-                    } else {
-                        null
-                    }
-                }.getOrNull()
-            }
-        }
-        Box(
-            modifier.background(
-                Brush.linearGradient(listOf(Color(0xFF3A3A3C), Color(0xFF1C1C1E)))
-            )
-        ) {
-            val frame = bitmap
-            if (frame != null) {
-                Image(
-                    bitmap = frame.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                TransportGlyph(
-                    GlyphType.Play,
-                    Color.White,
-                    size = 18,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
         }
     }
 

@@ -64,6 +64,8 @@ fun SettingsScreen(
     onBlurCustomBgChange: (Boolean) -> Unit,
     doubleTapSeek: Boolean,
     onDoubleTapSeekChange: (Boolean) -> Unit,
+    showSongSpeedControl: Boolean,
+    onShowSongSpeedControlChange: (Boolean) -> Unit,
     experimentalVideoMode: Boolean,
     onExperimentalVideoModeChange: (Boolean) -> Unit,
     onScan: () -> Unit,
@@ -90,6 +92,8 @@ fun SettingsScreen(
             onBlurCustomBgChange = onBlurCustomBgChange,
             doubleTapSeek = doubleTapSeek,
             onDoubleTapSeekChange = onDoubleTapSeekChange,
+            showSongSpeedControl = showSongSpeedControl,
+            onShowSongSpeedControlChange = onShowSongSpeedControlChange,
             onBack = { showCustomization = false },
             backdrop = backdrop
         )
@@ -209,6 +213,8 @@ private fun CustomizationScreen(
     onBlurCustomBgChange: (Boolean) -> Unit,
     doubleTapSeek: Boolean,
     onDoubleTapSeekChange: (Boolean) -> Unit,
+    showSongSpeedControl: Boolean,
+    onShowSongSpeedControlChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     backdrop: Backdrop
 ) {
@@ -352,24 +358,46 @@ private fun CustomizationScreen(
         }
 
         GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Double-Tap to Seek (±5s)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Mist
-                    )
-                    Text(
-                        "Double-tap the artwork to skip back or forward",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MistDim
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Double-Tap to Seek (±5s)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Mist
+                        )
+                        Text(
+                            "Double-tap the artwork to skip back or forward",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MistDim
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    LiquidGlassSwitch(
+                        checked = doubleTapSeek,
+                        onCheckedChange = onDoubleTapSeekChange
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                LiquidGlassSwitch(
-                    checked = doubleTapSeek,
-                    onCheckedChange = onDoubleTapSeekChange
-                )
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Playback Speed for Songs",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Mist
+                        )
+                        Text(
+                            "Show the speed pill for audio tracks",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MistDim
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    LiquidGlassSwitch(
+                        checked = showSongSpeedControl,
+                        onCheckedChange = onShowSongSpeedControlChange
+                    )
+                }
             }
         }
     }

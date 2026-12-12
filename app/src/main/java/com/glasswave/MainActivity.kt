@@ -75,6 +75,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.blur
 import com.glasswave.playback.NowPlayingState
 import com.glasswave.ui.glass.SongArtwork
+import com.glasswave.ui.glass.VideoThumbnail
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.glasswave.ui.theme.GlassWaveTheme
 import com.glasswave.ui.theme.Accent
@@ -118,6 +119,8 @@ private fun GlassWaveRoot() {
     val doubleTapSeek by GlassSettings.doubleTapSeek.collectAsState()
     val experimentalVideoMode by GlassSettings.experimentalVideoMode.collectAsState()
     val videoUris by GlassSettings.videoUris.collectAsState()
+    val playbackSpeed by GlassSettings.playbackSpeed.collectAsState()
+    val showSongSpeedControl by GlassSettings.showSongSpeedControl.collectAsState()
     val effects by AudioEffects.state.collectAsState()
 
     // First launch opens the welcome screen; afterwards the library is the home.
@@ -152,6 +155,33 @@ private fun GlassWaveRoot() {
     }
 
     LaunchedEffect(Unit) { ensurePermissionAndScan() }
+
+    // Speed applies to songs and videos; songs fall back to 1x when their control is off.
+    LaunchedEffect(controller, playbackSpeed, showSongSpeedControl) {
+        controller?.let { c ->
+            val isVideo = c.currentMediaItem?.mediaId?.startsWith("video:") == true
+            c.setPlaybackSpeed(
+                if (!isVideo && !showSongSpeedControl) 1.0f else playbackSpeed
+            )
+        }
+    }
+    DisposableEffect(controller) {
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val c = controller ?: return
+                val isVideo = mediaItem?.mediaId?.startsWith("video:") == true
+                c.setPlaybackSpeed(
+                    if (!isVideo && !GlassSettings.showSongSpeedControl.value) {
+                        1.0f
+                    } else {
+                        GlassSettings.playbackSpeed.value
+                    }
+                )
+            }
+        }
+        controller?.addListener(listener)
+        onDispose { controller?.removeListener(listener) }
+    }
 
     CompositionLocalProvider(LocalGlassQuality provides quality) {
         Box(Modifier.fillMaxSize().background(Ink)) {
@@ -236,6 +266,12 @@ private fun GlassWaveRoot() {
                         queueOpen = showQueue,
                         onOpenQueue = { showQueue = true },
                         player = controller,
+                        playbackSpeed = playbackSpeed,
+                        showSongSpeedControl = showSongSpeedControl,
+                        onSpeedChange = { speed ->
+                            GlassSettings.setPlaybackSpeed(speed)
+                            controller?.setPlaybackSpeed(speed)
+                        },
                         onCollapse = { destination = Destination.Library }
                     )
                     Destination.Settings -> SettingsScreen(
@@ -252,6 +288,8 @@ private fun GlassWaveRoot() {
                         onBlurCustomBgChange = GlassSettings::setBlurCustomBg,
                         doubleTapSeek = doubleTapSeek,
                         onDoubleTapSeekChange = GlassSettings::setDoubleTapSeek,
+                        showSongSpeedControl = showSongSpeedControl,
+                        onShowSongSpeedControlChange = GlassSettings::setShowSongSpeedControl,
                         experimentalVideoMode = experimentalVideoMode,
                         onExperimentalVideoModeChange = GlassSettings::setExperimentalVideoMode,
                         onScan = { ensurePermissionAndScan() },
@@ -443,21 +481,32 @@ private fun AppBackground(
         when {
             backgroundMode == BackgroundMode.BLURRED_SONG && now.hasItem -> {
                 // Heavy blurred cover behind everything, crossfaded between tracks so the
-                // glass pills above refract the album's colours.
+                // glass pills above refract the album's colours. MP4s use their frame
+                // thumbnail instead of a missing album cover.
                 Crossfade(
-                    targetState = now.trackId,
+                    targetState = now.videoUri ?: now.trackId,
                     animationSpec = tween(700),
                     label = "blurredSongBg"
-                ) { trackId ->
-                    SongArtwork(
-                        trackId = trackId,
-                        uri = if (trackId == now.trackId) now.artworkUri else null,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .blur(55.dp),
-                        contentScale = ContentScale.Crop,
-                        maxPx = 480
-                    )
+                ) { key ->
+                    if (now.isVideo && now.videoUri != null) {
+                        VideoThumbnail(
+                            uri = now.videoUri!!,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(55.dp),
+                            maxPx = 480
+                        )
+                    } else {
+                        SongArtwork(
+                            trackId = if (key is Long) key else now.trackId,
+                            uri = now.artworkUri,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(55.dp),
+                            contentScale = ContentScale.Crop,
+                            maxPx = 480
+                        )
+                    }
                 }
                 BackgroundScrim()
             }

@@ -29,6 +29,8 @@ data class NowPlayingState(
     val trackId: Long? = null,
     // True when the current item is an MP4 played from the Videos tab.
     val isVideo: Boolean = false,
+    // The MP4's document/content URI, recovered from the "video:<uri>" media id.
+    val videoUri: Uri? = null,
     val durationMs: Long = 0L,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF
@@ -82,6 +84,10 @@ fun rememberNowPlayingState(controller: MediaController?): State<NowPlayingState
                 artworkUri = metadata?.artworkUri,
                 trackId = item?.mediaId?.toLongOrNull(),
                 isVideo = item?.mediaId?.startsWith("video:") == true,
+                videoUri = item?.mediaId
+                    ?.takeIf { it.startsWith("video:") }
+                    ?.removePrefix("video:")
+                    ?.let { Uri.parse(it) },
                 durationMs = controller.duration.coerceAtLeast(0L),
                 shuffle = controller.shuffleModeEnabled,
                 repeatMode = controller.repeatMode
@@ -122,7 +128,10 @@ data class QueueEntry(
     val artist: String,
     val trackId: Long?,
     val artworkUri: Uri?
-)
+) {
+    /** Stable identity for drag tracking (never the list position). */
+    val uid: String get() = mediaId
+}
 
 /** Queue snapshot: every media item plus which one is playing. */
 data class QueueState(

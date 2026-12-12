@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,7 +14,9 @@ data class VideoItem(
     val uri: Uri,
     val title: String,
     val durationMs: Long,
-    val thumbnailUri: Uri?
+    val thumbnailUri: Uri?,
+    val bucketId: Long? = null,
+    val bucketName: String? = null
 ) {
     val key: String get() = uri.toString()
 
@@ -24,11 +27,30 @@ data class VideoItem(
         }
 }
 
+/** A folder of MP4s, used by the VLC-style Videos browser. */
+data class VideoFolder(
+    val key: String,
+    val name: String,
+    val videos: List<VideoItem>
+)
+
+/** Groups videos by their MediaStore bucket, with imported files in their own folder. */
+fun List<VideoItem>.toVideoFolders(): List<VideoFolder> =
+    groupBy { it.bucketId?.toString() ?: it.bucketName ?: "videos" }
+        .map { (key, list) ->
+            VideoFolder(
+                key = key,
+                name = list.first().bucketName ?: "Videos",
+                videos = list
+            )
+        }
+        .sortedBy { it.name.lowercase() }
+
 /**
  * Loads MP4s from MediaStore plus user-imported URIs.
  *
  * Audio is untouched: this only queries the video collection, so MP4 files can never leak
- * into the Songs list.
+ * into the Songs list. Trashed and zero-length entries are skipped.
  */
 suspend fun loadVideos(context: Context, imported: List<String>): List<VideoItem> =
     withContext(Dispatchers.IO) {
@@ -36,20 +58,32 @@ suspend fun loadVideos(context: Context, imported: List<String>): List<VideoItem
         val seen = mutableSetOf<String>()
 
         runCatching {
+            val projection = arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.DURATION,
+                MediaStore.Video.Media.MIME_TYPE,
+                MediaStore.Video.Media.BUCKET_ID,
+                MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+            )
+            var selection = "${MediaStore.Video.Media.MIME_TYPE} = ? " +
+                "AND ${MediaStore.Video.Media.DURATION} > 0"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                selection += " AND ${MediaStore.Video.Media.IS_TRASHED} = 0"
+            }
             context.contentResolver.query(
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(
-                    MediaStore.Video.Media._ID,
-                    MediaStore.Video.Media.TITLE,
-                    MediaStore.Video.Media.DURATION
-                ),
-                "${MediaStore.Video.Media.MIME_TYPE} = ?",
+                projection,
+                selection,
                 arrayOf("video/mp4"),
-                "${MediaStore.Video.Media.TITLE} COLLATE NOCASE ASC"
+                "${MediaStore.Video.Media.DISPLAY_NAME} COLLATE NOCASE ASC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                val bucketIdCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_ID)
+                val bucketNameCol =
+                    cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val uri = ContentUris.withAppendedId(
@@ -59,9 +93,11 @@ suspend fun loadVideos(context: Context, imported: List<String>): List<VideoItem
                     if (seen.add(uri.toString())) {
                         videos += VideoItem(
                             uri = uri,
-                            title = cursor.getString(titleCol) ?: "Video",
+                            title = cursor.getString(nameCol) ?: "Video",
                             durationMs = cursor.getLong(durationCol),
-                            thumbnailUri = uri
+                            thumbnailUri = uri,
+                            bucketId = cursor.getLong(bucketIdCol),
+                            bucketName = cursor.getString(bucketNameCol) ?: "Videos"
                         )
                     }
                 }
@@ -88,11 +124,18 @@ suspend fun loadVideos(context: Context, imported: List<String>): List<VideoItem
                     .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
             } catch (_: Exception) {
-                // Unreadable document: still list it so the user can remove it by omitting it.
+                // Unreadable document: still list it so the user knows it was imported.
             } finally {
                 runCatching { retriever.release() }
             }
-            videos += VideoItem(uri = uri, title = title, durationMs = duration, thumbnailUri = uri)
+            videos += VideoItem(
+                uri = uri,
+                title = title,
+                durationMs = duration,
+                thumbnailUri = uri,
+                bucketId = -1L,
+                bucketName = "Imported MP4s"
+            )
         }
         videos
     }

@@ -47,6 +47,8 @@ object GlassSettings {
     private const val KEY_DOUBLE_TAP = "double_tap_seek"
     private const val KEY_VIDEO_MODE = "experimental_video_mode"
     private const val KEY_VIDEO_URIS = "imported_video_uris"
+    private const val KEY_PLAYBACK_SPEED = "playback_speed"
+    private const val KEY_SHOW_SONG_SPEED = "show_song_speed_control"
 
     private val _quality = MutableStateFlow(GlassQuality.HIGH)
     val quality: StateFlow<GlassQuality> = _quality
@@ -77,6 +79,12 @@ object GlassSettings {
 
     private val _videoUris = MutableStateFlow<List<String>>(emptyList())
     val videoUris: StateFlow<List<String>> = _videoUris
+
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed
+
+    private val _showSongSpeedControl = MutableStateFlow(true)
+    val showSongSpeedControl: StateFlow<Boolean> = _showSongSpeedControl
 
     private var appContext: Context? = null
 
@@ -126,6 +134,8 @@ object GlassSettings {
         _videoUris.value = prefs.getStringSet(KEY_VIDEO_URIS, emptySet())
             .orEmpty()
             .sorted()
+        _playbackSpeed.value = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f)
+        _showSongSpeedControl.value = prefs.getBoolean(KEY_SHOW_SONG_SPEED, true)
 
         // Full lens refraction needs AGSL (Android 13+). Older devices start in frosted mode.
         if (!supportsLiquidLens() && _quality.value == GlassQuality.HIGH) {
@@ -195,6 +205,16 @@ object GlassSettings {
         val merged = (_videoUris.value + uris).distinct().sorted()
         _videoUris.value = merged
         prefs()?.edit()?.putStringSet(KEY_VIDEO_URIS, merged.toSet())?.apply()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        _playbackSpeed.value = speed
+        prefs()?.edit()?.putFloat(KEY_PLAYBACK_SPEED, speed)?.apply()
+    }
+
+    fun setShowSongSpeedControl(show: Boolean) {
+        _showSongSpeedControl.value = show
+        prefs()?.edit()?.putBoolean(KEY_SHOW_SONG_SPEED, show)?.apply()
     }
 
     private fun prefs() = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

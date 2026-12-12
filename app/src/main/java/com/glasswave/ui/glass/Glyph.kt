@@ -330,6 +330,30 @@ fun FullscreenGlyph(
     }
 }
 
+/** Rounded video frame with a play triangle, for the Audio/Video mode toggle. */
+@Composable
+fun VideoGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 14) {
+    Canvas(modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = w * 0.09f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.10f, h * 0.18f),
+            size = Size(w * 0.80f, h * 0.64f),
+            cornerRadius = CornerRadius(w * 0.14f),
+            style = Stroke(width = stroke)
+        )
+        val triangle = Path().apply {
+            moveTo(w * 0.42f, h * 0.36f)
+            lineTo(w * 0.64f, h * 0.50f)
+            lineTo(w * 0.42f, h * 0.64f)
+            close()
+        }
+        drawPath(triangle, tint)
+    }
+}
+
 /** Phone outline with a rotation arrow, for the orientation toggle. */
 @Composable
 fun ScreenRotationGlyph(tint: Color, modifier: Modifier = Modifier, size: Int = 18) {
