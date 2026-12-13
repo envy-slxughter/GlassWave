@@ -38,11 +38,14 @@ class PlaybackService : MediaSessionService() {
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 AudioEffects.attach(audioSessionId)
+                // Same process as the UI: the Experimental Lab can visualise this session.
+                BeatAudioSession.audioSessionId = audioSessionId
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     AudioEffects.attach(exoPlayer.audioSessionId)
+                    BeatAudioSession.audioSessionId = exoPlayer.audioSessionId
                 }
             }
         })

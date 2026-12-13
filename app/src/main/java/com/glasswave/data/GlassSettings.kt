@@ -23,6 +23,22 @@ enum class BackgroundMode(val label: String) {
     CUSTOM_MEDIA("Custom Photo / MP4")
 }
 
+/** Sleep-timer choices shown in the Experimental Lab. */
+enum class SleepTimerPreset(val label: String, val minutes: Int) {
+    OFF("Off", 0),
+    M15("15m", 15),
+    M30("30m", 30),
+    M45("45m", 45),
+    M60("60m", 60),
+    END_OF_TRACK("End of Track", -1)
+}
+
+/** Visual style of the beat-reactive rim around the album art / video frame. */
+enum class BeatRimMode(val label: String) {
+    PURE_GLASS("Pure Glass"),
+    ALBUM_GLOW("Album Glow")
+}
+
 /**
  * User-controlled rendering budget, background choice and playback flags.
  *
@@ -49,6 +65,20 @@ object GlassSettings {
     private const val KEY_VIDEO_URIS = "imported_video_uris"
     private const val KEY_PLAYBACK_SPEED = "playback_speed"
     private const val KEY_SHOW_SONG_SPEED = "show_song_speed_control"
+    private const val KEY_EXP_PITCH = "experimental_pitch_control"
+    private const val KEY_EXP_BEAT = "experimental_beat_pulse"
+    private const val KEY_GLASS_REFRACTION = "glass_refraction_height"
+    private const val KEY_GLASS_CHROMATIC = "glass_chromatic_amount"
+    private const val KEY_GLASS_SPRING = "glass_spring_damping"
+    private const val KEY_GLASS_DRAG = "glass_drag_resistance"
+    private const val KEY_SLEEP_PRESET = "sleep_timer_preset"
+    private const val KEY_SLEEP_DEADLINE = "sleep_timer_deadline"
+    private const val KEY_PLAYBACK_PITCH = "playback_pitch"
+    private const val KEY_LINK_SPEED_PITCH = "link_speed_pitch"
+    private const val KEY_SKIP_WARNING = "skip_experimental_warning"
+    private const val KEY_BEAT_RIM_MODE = "beat_rim_mode"
+    private const val KEY_BEAT_INTENSITY = "beat_pulse_intensity"
+    private const val KEY_GLASS_PRESS = "glass_press_scale"
 
     private val _quality = MutableStateFlow(GlassQuality.HIGH)
     val quality: StateFlow<GlassQuality> = _quality
@@ -85,6 +115,50 @@ object GlassSettings {
 
     private val _showSongSpeedControl = MutableStateFlow(true)
     val showSongSpeedControl: StateFlow<Boolean> = _showSongSpeedControl
+
+    // ---- Experimental Lab ------------------------------------------------
+
+    private val _experimentalPitchControl = MutableStateFlow(false)
+    val experimentalPitchControl: StateFlow<Boolean> = _experimentalPitchControl
+
+    private val _experimentalBeatPulse = MutableStateFlow(false)
+    val experimentalBeatPulse: StateFlow<Boolean> = _experimentalBeatPulse
+
+    private val _glassRefractionHeight = MutableStateFlow(12f)
+    val glassRefractionHeight: StateFlow<Float> = _glassRefractionHeight
+
+    private val _glassChromaticAmount = MutableStateFlow(1.0f)
+    val glassChromaticAmount: StateFlow<Float> = _glassChromaticAmount
+
+    private val _glassSpringDamping = MutableStateFlow(0.72f)
+    val glassSpringDamping: StateFlow<Float> = _glassSpringDamping
+
+    private val _glassDragResistance = MutableStateFlow(0.45f)
+    val glassDragResistance: StateFlow<Float> = _glassDragResistance
+
+    private val _glassPressScale = MutableStateFlow(0.94f)
+    val glassPressScale: StateFlow<Float> = _glassPressScale
+
+    private val _sleepPreset = MutableStateFlow(SleepTimerPreset.OFF)
+    val sleepPreset: StateFlow<SleepTimerPreset> = _sleepPreset
+
+    private val _sleepDeadline = MutableStateFlow(0L)
+    val sleepDeadline: StateFlow<Long> = _sleepDeadline
+
+    private val _playbackPitch = MutableStateFlow(1.0f)
+    val playbackPitch: StateFlow<Float> = _playbackPitch
+
+    private val _linkSpeedPitch = MutableStateFlow(true)
+    val linkSpeedPitch: StateFlow<Boolean> = _linkSpeedPitch
+
+    private val _skipExperimentalWarning = MutableStateFlow(false)
+    val skipExperimentalWarning: StateFlow<Boolean> = _skipExperimentalWarning
+
+    private val _beatRimMode = MutableStateFlow(BeatRimMode.PURE_GLASS)
+    val beatRimMode: StateFlow<BeatRimMode> = _beatRimMode
+
+    private val _beatPulseIntensity = MutableStateFlow(1.0f)
+    val beatPulseIntensity: StateFlow<Float> = _beatPulseIntensity
 
     private var appContext: Context? = null
 
@@ -134,8 +208,26 @@ object GlassSettings {
         _videoUris.value = prefs.getStringSet(KEY_VIDEO_URIS, emptySet())
             .orEmpty()
             .sorted()
-        _playbackSpeed.value = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f)
+        _playbackSpeed.value = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
         _showSongSpeedControl.value = prefs.getBoolean(KEY_SHOW_SONG_SPEED, true)
+        _experimentalPitchControl.value = prefs.getBoolean(KEY_EXP_PITCH, false)
+        _experimentalBeatPulse.value = prefs.getBoolean(KEY_EXP_BEAT, false)
+        _glassRefractionHeight.value = prefs.getFloat(KEY_GLASS_REFRACTION, 12f)
+        _glassChromaticAmount.value = prefs.getFloat(KEY_GLASS_CHROMATIC, 1.0f)
+        _glassSpringDamping.value = prefs.getFloat(KEY_GLASS_SPRING, 0.72f)
+        _glassDragResistance.value = prefs.getFloat(KEY_GLASS_DRAG, 0.45f)
+        _glassPressScale.value = prefs.getFloat(KEY_GLASS_PRESS, 0.94f)
+        _sleepPreset.value = prefs.getString(KEY_SLEEP_PRESET, null)
+            ?.let { runCatching { SleepTimerPreset.valueOf(it) }.getOrNull() }
+            ?: SleepTimerPreset.OFF
+        _sleepDeadline.value = prefs.getLong(KEY_SLEEP_DEADLINE, 0L)
+        _playbackPitch.value = prefs.getFloat(KEY_PLAYBACK_PITCH, 1.0f)
+        _linkSpeedPitch.value = prefs.getBoolean(KEY_LINK_SPEED_PITCH, true)
+        _skipExperimentalWarning.value = prefs.getBoolean(KEY_SKIP_WARNING, false)
+        _beatRimMode.value = prefs.getString(KEY_BEAT_RIM_MODE, null)
+            ?.let { runCatching { BeatRimMode.valueOf(it) }.getOrNull() }
+            ?: BeatRimMode.PURE_GLASS
+        _beatPulseIntensity.value = prefs.getFloat(KEY_BEAT_INTENSITY, 1.0f)
 
         // Full lens refraction needs AGSL (Android 13+). Older devices start in frosted mode.
         if (!supportsLiquidLens() && _quality.value == GlassQuality.HIGH) {
@@ -208,13 +300,101 @@ object GlassSettings {
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        _playbackSpeed.value = speed
-        prefs()?.edit()?.putFloat(KEY_PLAYBACK_SPEED, speed)?.apply()
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        _playbackSpeed.value = clamped
+        prefs()?.edit()?.putFloat(KEY_PLAYBACK_SPEED, clamped)?.apply()
     }
 
     fun setShowSongSpeedControl(show: Boolean) {
         _showSongSpeedControl.value = show
         prefs()?.edit()?.putBoolean(KEY_SHOW_SONG_SPEED, show)?.apply()
+    }
+
+    fun setExperimentalPitchControl(enabled: Boolean) {
+        _experimentalPitchControl.value = enabled
+        prefs()?.edit()?.putBoolean(KEY_EXP_PITCH, enabled)?.apply()
+    }
+
+    fun setExperimentalBeatPulse(enabled: Boolean) {
+        _experimentalBeatPulse.value = enabled
+        prefs()?.edit()?.putBoolean(KEY_EXP_BEAT, enabled)?.apply()
+    }
+
+    fun setGlassRefractionHeight(value: Float) {
+        _glassRefractionHeight.value = value
+        prefs()?.edit()?.putFloat(KEY_GLASS_REFRACTION, value)?.apply()
+    }
+
+    fun setGlassChromaticAmount(value: Float) {
+        _glassChromaticAmount.value = value
+        prefs()?.edit()?.putFloat(KEY_GLASS_CHROMATIC, value)?.apply()
+    }
+
+    fun setGlassSpringDamping(value: Float) {
+        _glassSpringDamping.value = value
+        prefs()?.edit()?.putFloat(KEY_GLASS_SPRING, value)?.apply()
+    }
+
+    fun setGlassDragResistance(value: Float) {
+        _glassDragResistance.value = value
+        prefs()?.edit()?.putFloat(KEY_GLASS_DRAG, value)?.apply()
+    }
+
+    fun setGlassPressScale(value: Float) {
+        _glassPressScale.value = value
+        prefs()?.edit()?.putFloat(KEY_GLASS_PRESS, value)?.apply()
+    }
+
+    fun resetGlassTuner() {
+        setGlassRefractionHeight(12f)
+        setGlassChromaticAmount(1.0f)
+        setGlassSpringDamping(0.72f)
+        setGlassDragResistance(0.45f)
+        setGlassPressScale(0.94f)
+    }
+
+    fun resetBeatRim() {
+        setBeatRimMode(BeatRimMode.PURE_GLASS)
+        setBeatPulseIntensity(1.0f)
+    }
+
+    fun setSleepTimer(preset: SleepTimerPreset) {
+        _sleepPreset.value = preset
+        // End of Track uses -1 as "armed until the track finishes", never the Off value 0.
+        _sleepDeadline.value = when {
+            preset.minutes > 0 -> System.currentTimeMillis() + preset.minutes * 60_000L
+            preset == SleepTimerPreset.END_OF_TRACK -> -1L
+            else -> 0L
+        }
+        prefs()?.edit()
+            ?.putString(KEY_SLEEP_PRESET, preset.name)
+            ?.putLong(KEY_SLEEP_DEADLINE, _sleepDeadline.value)
+            ?.apply()
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        _playbackPitch.value = pitch
+        prefs()?.edit()?.putFloat(KEY_PLAYBACK_PITCH, pitch)?.apply()
+    }
+
+    fun setLinkSpeedPitch(linked: Boolean) {
+        _linkSpeedPitch.value = linked
+        prefs()?.edit()?.putBoolean(KEY_LINK_SPEED_PITCH, linked)?.apply()
+    }
+
+    fun setSkipExperimentalWarning(skip: Boolean) {
+        _skipExperimentalWarning.value = skip
+        prefs()?.edit()?.putBoolean(KEY_SKIP_WARNING, skip)?.apply()
+    }
+
+    fun setBeatRimMode(mode: BeatRimMode) {
+        _beatRimMode.value = mode
+        prefs()?.edit()?.putString(KEY_BEAT_RIM_MODE, mode.name)?.apply()
+    }
+
+    fun setBeatPulseIntensity(intensity: Float) {
+        _beatPulseIntensity.value = intensity
+        prefs()?.edit()?.putFloat(KEY_BEAT_INTENSITY, intensity)?.apply()
     }
 
     private fun prefs() = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +55,7 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -84,6 +86,17 @@ import kotlinx.coroutines.launch
  * the preset in Settings or the welcome screen updates every pane at once.
  */
 val LocalGlassQuality = staticCompositionLocalOf { GlassQuality.HIGH }
+
+/** Live glass physics, provided by MainActivity from the Experimental Lab tuner. */
+data class GlassPhysics(
+    val refractionHeight: Float = 12f,
+    val chromaticAberration: Float = 1f,
+    val springDampingRatio: Float = 0.72f,
+    val dragResistance: Float = 0.45f,
+    val pressScale: Float = 0.94f
+)
+
+val LocalGlassPhysics = staticCompositionLocalOf { GlassPhysics() }
 
 /**
  * The optical stack for a Liquid Glass surface, in three tiers:
@@ -153,6 +166,7 @@ fun Modifier.liquidGlass(
     val dragMag: Float = interaction?.dragMagnitude ?: 0f
     val scale: Float = interaction?.scaleFactor ?: 1f
 
+    val physics = LocalGlassPhysics.current
     val high = effectiveQuality == GlassQuality.HIGH
 
     // HIGH gets the full-depth lens; MID a shallower one without depth or chromatic split.
@@ -160,7 +174,7 @@ fun Modifier.liquidGlass(
     // On light backgrounds a strong lens smears a dark rim around the pill, so refraction
     // is deliberately softer there and the chromatic split is dropped.
     val refractionHeight: Dp = lensHeight ?: if (GlassTheme.isDark) {
-        if (high) 24.dp else 14.dp
+        physics.refractionHeight.dp
     } else {
         10.dp
     }
@@ -182,7 +196,9 @@ fun Modifier.liquidGlass(
                     refractionHeight.toPx(),
                     refractionAmount.toPx(),
                     depthEffect = high,
-                    chromaticAberration = high && GlassTheme.isDark
+                    chromaticAberration = high &&
+                        GlassTheme.isDark &&
+                        physics.chromaticAberration > 0.05f
                 )
             }
         },
@@ -248,12 +264,16 @@ fun Modifier.liquidGlassInteractive(
     val scope = rememberCoroutineScope()
     val currentOnClick by rememberUpdatedState(onClick)
     val currentEnabled by rememberUpdatedState(enabled)
+    // Live tuner values from the Experimental Lab.
+    val physics = LocalGlassPhysics.current
+    val springDamping = physics.springDampingRatio
+    val dragResistance = physics.dragResistance
     val scale = remember { Animatable(1f) }
     val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var isDragging by remember { mutableStateOf(false) }
 
     return this
-        .zIndex(if (isDragging) 10f else 0f)
+        .zIndex(if (isDragging) 30f else 0f)
         .graphicsLayer {
             translationX = dragOffset.value.x
             translationY = dragOffset.value.y
@@ -267,10 +287,10 @@ fun Modifier.liquidGlassInteractive(
                     pass = PointerEventPass.Initial
                 )
                 if (!currentEnabled) return@awaitEachGesture
-                isDragging = true
-                scope.launch { scale.animateTo(0.94f, spring(0.55f, 360f)) }
+                scope.launch { scale.animateTo(physics.pressScale, spring(0.55f, 360f)) }
 
                 var total = Offset.Zero
+                var dragging = false
                 var canceled = false
                 var change = down
                 while (change.pressed) {
@@ -280,32 +300,123 @@ fun Modifier.liquidGlassInteractive(
                         canceled = true
                         break
                     }
-                    if (next.positionChange() != Offset.Zero) {
-                        total += next.positionChange()
-                        // Unrestricted follow, and the touch is claimed so the sheet
-                        // behind cannot scroll or dismiss while dragging a button.
-                        next.consume()
-                        scope.launch { dragOffset.snapTo(total) }
+                    val delta = next.positionChange()
+                    if (delta != Offset.Zero) {
+                        total += delta
+                        // Drag mode only after the touch slop: wide pills still tap cleanly.
+                        if (!dragging && total.getDistance() > viewConfiguration.touchSlop) {
+                            dragging = true
+                            isDragging = true
+                        }
+                        if (dragging) {
+                            // Claim the touch so the sheet behind cannot scroll or dismiss.
+                            next.consume()
+                            scope.launch { dragOffset.snapTo(total * dragResistance) }
+                        }
                     }
                     change = next
                 }
 
                 isDragging = false
-                val tapped = !canceled && total.getDistance() <= viewConfiguration.touchSlop
+                val tapped = !canceled && !dragging
                 scope.launch {
                     launch {
                         scale.animateTo(1.06f, spring(0.55f, 360f))
                         scale.animateTo(1f, spring(0.52f, 340f))
                     }
-                    launch { dragOffset.animateTo(Offset.Zero, spring(0.55f, 280f)) }
+                    launch {
+                        dragOffset.animateTo(
+                            Offset.Zero,
+                            spring(dampingRatio = springDamping, stiffness = 380f)
+                        )
+                    }
                 }
                 if (tapped) currentOnClick()
             }
         }
 }
 
-/** Rounded, padded glass container with optional tap handling. */
+/**
+ * Circular glass icon button using the exact Home Screen physics: one shared
+ * [GlassInteractionState] drives both the gesture and the glass shader, so the whole
+ * button squashes, stretches and springs back together.
+ */
 @Composable
+fun GlassCircleButton(
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    modifier: Modifier = Modifier,
+    size: Dp = 46.dp,
+    enabled: Boolean = true,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier
+            .size(size)
+            .liquidGlassInteractive(onClick = onClick, enabled = enabled)
+            .liquidGlass(
+                backdrop = backdrop,
+                quality = quality,
+                shape = RoundedCornerShape(percent = 50),
+                radius = size / 3.2f
+            ),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+/**
+ * Capsule glass pill using the same shared-interaction physics as [GlassCircleButton].
+ * Width is content-driven so labels never slide or clip inside a stationary pill.
+ */
+@Composable
+fun GlassPillButton(
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    shape: Shape = RoundedCornerShape(percent = 50),
+    radius: Dp = 12.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val dark = GlassTheme.isDark
+    Box(
+        modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .liquidGlassInteractive(onClick = onClick, enabled = enabled)
+            .liquidGlass(
+                backdrop = backdrop,
+                quality = quality,
+                shape = shape,
+                radius = radius
+            )
+            // Selected tint covers the whole capsule uniformly - no inner blotch.
+            .then(
+                if (selected) {
+                    Modifier.background(
+                        if (dark) {
+                            Color.White.copy(alpha = 0.22f)
+                        } else {
+                            Color.Black.copy(alpha = 0.14f)
+                        },
+                        shape
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+/** Rounded, padded glass container with optional tap handling. */@Composable
 fun GlassCard(
     backdrop: Backdrop,
     quality: GlassQuality,
@@ -530,7 +641,16 @@ fun LiquidGlassTabBar(
                             } else {
                                 MaterialTheme.typography.labelSmall
                             },
-                            color = lerp(MistDim, Mist, proximity),
+                            color = if (!GlassTheme.isDark && proximity > 0.9f) {
+                                Color(0xFF111115)
+                            } else {
+                                lerp(MistDim, Mist, proximity)
+                            },
+                            fontWeight = if (proximity > 0.5f) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Medium
+                            },
                             maxLines = 1
                         )
                     }

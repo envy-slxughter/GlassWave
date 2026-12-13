@@ -30,7 +30,7 @@ object GlassTheme {
     val background: Color get() = if (isDark) Color(0xFF000000) else Color(0xFFF5F5F7)
     val elevated: Color get() = if (isDark) Color(0xFF121214) else Color(0xFFFFFFFF)
     val textPrimary: Color get() = if (isDark) Color(0xFFF2F2F7) else Color(0xFF1C1C1E)
-    val textSecondary: Color get() = if (isDark) Color(0xFF9A9AA2) else Color(0xFF6E6E73)
+    val textSecondary: Color get() = if (isDark) Color(0xFF9A9AA2) else Color(0xFF33333B)
     val accent: Color get() = if (isDark) Color(0xFF8EC5FF) else Color(0xFF0A84FF)
     val accentDeep: Color get() = if (isDark) Color(0xFF4C9EFF) else Color(0xFF0066CC)
 

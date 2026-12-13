@@ -1,10 +1,14 @@
 ﻿package com.glasswave
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -25,11 +29,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -39,9 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -49,6 +58,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.glasswave.data.BackgroundMode
 import com.glasswave.data.GlassSettings
+import com.glasswave.data.SleepTimerPreset
 import com.glasswave.data.Track
 import com.glasswave.playback.AudioEffects
 import com.glasswave.playback.PlaybackActions
@@ -58,6 +68,8 @@ import com.glasswave.playback.rememberPlaybackPosition
 import com.glasswave.playback.rememberQueue
 import com.glasswave.ui.LibraryViewModel
 import com.glasswave.ui.ResolvedPlaylist
+import com.glasswave.ui.glass.GlassPhysics
+import com.glasswave.ui.glass.LocalGlassPhysics
 import com.glasswave.ui.glass.LocalGlassQuality
 import com.glasswave.ui.screens.EqSheet
 import com.glasswave.ui.screens.LibraryScreen
@@ -82,24 +94,49 @@ import com.glasswave.ui.theme.Accent
 import com.glasswave.ui.theme.AccentDeep
 import com.glasswave.ui.theme.GlassTheme
 import com.glasswave.ui.theme.Ink
+import com.glasswave.widget.GlassWaveWidgetProvider
+import com.glasswave.widget.WidgetSnapshot
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** A file opened from another app via ACTION_VIEW. */
+data class ExternalOpen(val uri: Uri, val mimeType: String?)
 
 class MainActivity : ComponentActivity() {
+
+    private val pendingOpen = mutableStateOf<ExternalOpen?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleViewIntent(intent)
         setContent {
             val isDark by GlassSettings.isDarkTheme.collectAsState()
-            GlassWaveTheme(darkTheme = isDark) { GlassWaveRoot() }
+            GlassWaveTheme(darkTheme = isDark) {
+                GlassWaveRoot(pendingOpen = pendingOpen)
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleViewIntent(intent)
+    }
+
+    private fun handleViewIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        pendingOpen.value = ExternalOpen(uri, intent.type)
     }
 }
 
 private enum class Destination { Welcome, Library, NowPlaying, Settings }
 
 @Composable
-private fun GlassWaveRoot() {
+private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
     val context = LocalContext.current
     val library: LibraryViewModel = viewModel()
     val libraryState by library.state.collectAsState()
@@ -121,12 +158,25 @@ private fun GlassWaveRoot() {
     val videoUris by GlassSettings.videoUris.collectAsState()
     val playbackSpeed by GlassSettings.playbackSpeed.collectAsState()
     val showSongSpeedControl by GlassSettings.showSongSpeedControl.collectAsState()
+    val experimentalPitchControl by GlassSettings.experimentalPitchControl.collectAsState()
+    val playbackPitch by GlassSettings.playbackPitch.collectAsState()
+    val linkSpeedPitch by GlassSettings.linkSpeedPitch.collectAsState()
+    val sleepPreset by GlassSettings.sleepPreset.collectAsState()
+    val sleepDeadline by GlassSettings.sleepDeadline.collectAsState()
+    val beatPulseEnabled by GlassSettings.experimentalBeatPulse.collectAsState()
+    val glassRefraction by GlassSettings.glassRefractionHeight.collectAsState()
+    val glassChromatic by GlassSettings.glassChromaticAmount.collectAsState()
+    val glassSpring by GlassSettings.glassSpringDamping.collectAsState()
+    val glassDrag by GlassSettings.glassDragResistance.collectAsState()
+    val glassPress by GlassSettings.glassPressScale.collectAsState()
     val effects by AudioEffects.state.collectAsState()
 
     // First launch opens the welcome screen; afterwards the library is the home.
     var destination by remember {
         mutableStateOf(if (welcomeSeen) Destination.Library else Destination.Welcome)
     }
+    // Hoisted so an external MP4 opens in Video mode and an external song in Audio mode.
+    var videoPlayAsAudio by remember { mutableStateOf(false) }
 
     // Modal overlays are hosted at the root so they always sit above the mini-player.
     var addTarget by remember { mutableStateOf<Track?>(null) }
@@ -156,34 +206,146 @@ private fun GlassWaveRoot() {
 
     LaunchedEffect(Unit) { ensurePermissionAndScan() }
 
+    // Dark status-bar icons on the light theme so the clock/battery stay readable.
+    val hostActivity = context as? Activity
+    LaunchedEffect(isDarkTheme, hostActivity) {
+        val window = hostActivity?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightStatusBars = !isDarkTheme
+    }
+
+    // Keep the home-screen widget in sync with the active track and play state.
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            val s = nowPlaying.value
+            WidgetSnapshot(s.title, s.artist, s.playWhenReady, s.artworkUri)
+        }
+            .distinctUntilChanged()
+            .collect { widget ->
+                GlassWaveWidgetProvider.updateAllWidgets(
+                    context,
+                    widget.title,
+                    widget.artist,
+                    widget.isPlaying,
+                    widget.artworkUri
+                )
+            }
+    }
+
+    // Files handed over by other apps via "Open with GlassWave".
+    val externalOpen by pendingOpen
+    LaunchedEffect(externalOpen, controller) {
+        val open = externalOpen ?: return@LaunchedEffect
+        val c = controller ?: return@LaunchedEffect
+        val resolved = resolveExternalMedia(context, open.uri, open.mimeType)
+        c.setMediaItem(resolved.mediaItem)
+        c.prepare()
+        c.play()
+        videoPlayAsAudio = !resolved.isVideo
+        destination = Destination.NowPlaying
+        pendingOpen.value = null
+    }
+
     // Speed applies to songs and videos; songs fall back to 1x when their control is off.
-    LaunchedEffect(controller, playbackSpeed, showSongSpeedControl) {
+    LaunchedEffect(
+        controller,
+        playbackSpeed,
+        showSongSpeedControl,
+        experimentalPitchControl,
+        playbackPitch
+    ) {
         controller?.let { c ->
             val isVideo = c.currentMediaItem?.mediaId?.startsWith("video:") == true
-            c.setPlaybackSpeed(
-                if (!isVideo && !showSongSpeedControl) 1.0f else playbackSpeed
-            )
+            val speed = if (!isVideo && !showSongSpeedControl) 1.0f else playbackSpeed
+            val pitch = if (experimentalPitchControl) playbackPitch else 1.0f
+            c.setPlaybackParameters(PlaybackParameters(speed, pitch))
         }
     }
+
+    // Sleep timer: fade the final 10 seconds, then pause and restore volume.
+    // End of Track stays armed even while paused or before playback starts, and only
+    // fires once the armed track actually finishes (natural end, loop or skip).
+    LaunchedEffect(sleepPreset, sleepDeadline, controller) {
+        if (sleepPreset == SleepTimerPreset.OFF) return@LaunchedEffect
+        val player = controller ?: return@LaunchedEffect
+        val armedIndex = player.currentMediaItemIndex
+        var lastPosition = player.currentPosition
+
+        while (true) {
+            if (sleepPreset == SleepTimerPreset.END_OF_TRACK) {
+                val position = player.currentPosition
+                val finished = position + 500L < lastPosition ||
+                    player.currentMediaItemIndex != armedIndex
+                lastPosition = position
+                if (finished) {
+                    player.pause()
+                    player.volume = 1f
+                    GlassSettings.setSleepTimer(SleepTimerPreset.OFF)
+                    break
+                }
+                val duration = player.duration
+                if (duration <= 0L) {
+                    // Not prepared yet: stay armed instead of firing immediately.
+                    delay(200L)
+                    continue
+                }
+                val remaining = (duration - position).coerceAtLeast(0L)
+                player.volume = if (remaining <= 10_000L && player.isPlaying) {
+                    (remaining / 10_000f).coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
+                delay(200L)
+            } else {
+                val remaining = sleepDeadline - System.currentTimeMillis()
+                if (remaining <= 0L) {
+                    player.pause()
+                    player.volume = 1f
+                    GlassSettings.setSleepTimer(SleepTimerPreset.OFF)
+                    break
+                }
+                player.volume = if (remaining <= 10_000L) {
+                    (remaining / 10_000f).coerceIn(0f, 1f)
+                } else {
+                    1f
+                }
+                delay(200L)
+            }
+        }
+    }
+
     DisposableEffect(controller) {
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val c = controller ?: return
                 val isVideo = mediaItem?.mediaId?.startsWith("video:") == true
-                c.setPlaybackSpeed(
-                    if (!isVideo && !GlassSettings.showSongSpeedControl.value) {
-                        1.0f
-                    } else {
-                        GlassSettings.playbackSpeed.value
-                    }
-                )
+                val speed = if (!isVideo && !GlassSettings.showSongSpeedControl.value) {
+                    1.0f
+                } else {
+                    GlassSettings.playbackSpeed.value
+                }
+                val pitch = if (GlassSettings.experimentalPitchControl.value) {
+                    GlassSettings.playbackPitch.value
+                } else {
+                    1.0f
+                }
+                c.setPlaybackParameters(PlaybackParameters(speed, pitch))
             }
         }
         controller?.addListener(listener)
         onDispose { controller?.removeListener(listener) }
     }
 
-    CompositionLocalProvider(LocalGlassQuality provides quality) {
+    CompositionLocalProvider(
+        LocalGlassQuality provides quality,
+        LocalGlassPhysics provides GlassPhysics(
+            refractionHeight = glassRefraction,
+            chromaticAberration = glassChromatic,
+            springDampingRatio = glassSpring,
+            dragResistance = glassDrag,
+            pressScale = glassPress
+        )
+    ) {
         Box(Modifier.fillMaxSize().background(Ink)) {
             // Everything drawn into this layer is what the glass surfaces sample.
             AppBackground(
@@ -266,12 +428,46 @@ private fun GlassWaveRoot() {
                         queueOpen = showQueue,
                         onOpenQueue = { showQueue = true },
                         player = controller,
+                        videoPlayAsAudio = videoPlayAsAudio,
+                        onVideoPlayAsAudioChange = { videoPlayAsAudio = it },
                         playbackSpeed = playbackSpeed,
                         showSongSpeedControl = showSongSpeedControl,
                         onSpeedChange = { speed ->
                             GlassSettings.setPlaybackSpeed(speed)
-                            controller?.setPlaybackSpeed(speed)
+                            if (GlassSettings.linkSpeedPitch.value &&
+                                GlassSettings.experimentalPitchControl.value
+                            ) {
+                                val pitch = speed.coerceIn(0.5f, 2.0f)
+                                GlassSettings.setPlaybackPitch(pitch)
+                                controller?.setPlaybackParameters(
+                                    PlaybackParameters(speed, pitch)
+                                )
+                            } else {
+                                controller?.setPlaybackSpeed(speed)
+                            }
                         },
+                        experimentalPitchControl = experimentalPitchControl,
+                        playbackPitch = playbackPitch,
+                        onPitchChange = { pitch ->
+                            GlassSettings.setPlaybackPitch(pitch)
+                            controller?.setPlaybackParameters(
+                                PlaybackParameters(GlassSettings.playbackSpeed.value, pitch)
+                            )
+                        },
+                        linkSpeedPitch = linkSpeedPitch,
+                        onLinkSpeedPitchChange = { linked ->
+                            GlassSettings.setLinkSpeedPitch(linked)
+                            if (linked && GlassSettings.experimentalPitchControl.value) {
+                                val p = GlassSettings.playbackSpeed.value.coerceIn(0.5f, 2.0f)
+                                GlassSettings.setPlaybackPitch(p)
+                                controller?.setPlaybackParameters(
+                                    PlaybackParameters(GlassSettings.playbackSpeed.value, p)
+                                )
+                            }
+                        },
+                        sleepPreset = sleepPreset,
+                        sleepDeadline = sleepDeadline,
+                        beatPulseEnabled = beatPulseEnabled,
                         onCollapse = { destination = Destination.Library }
                     )
                     Destination.Settings -> SettingsScreen(
@@ -621,4 +817,48 @@ private fun cycleRepeat(controller: MediaController?) {
         Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
         else -> Player.REPEAT_MODE_OFF
     }
+}
+
+private data class ExternalMedia(val mediaItem: MediaItem, val isVideo: Boolean)
+
+/**
+ * Builds a playable MediaItem for a file opened from another app.
+ *
+ * Resolves the display name and MIME type (falling back to the extension) so external MP4s
+ * open in Video mode and songs in Audio mode. ExoPlayer resolves duration once prepared.
+ */
+private fun resolveExternalMedia(
+    context: Context,
+    uri: Uri,
+    mimeHint: String?
+): ExternalMedia {
+    val resolver = context.contentResolver
+    val mime = mimeHint ?: runCatching { resolver.getType(uri) }.getOrNull()
+    val displayName = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+        ?: uri.lastPathSegment?.substringAfterLast('/')
+        ?: "Unknown"
+
+    val extension = displayName.substringAfterLast('.', "").lowercase()
+    val isVideo = mime?.startsWith("video/") == true ||
+        extension in setOf("mp4", "mkv", "webm", "mov")
+
+    val title = displayName.substringBeforeLast('.', displayName)
+    val metadata = MediaMetadata.Builder()
+        .setTitle(title)
+        .setArtist(if (isVideo) "Video" else "External file")
+        .setIsBrowsable(false)
+        .setIsPlayable(true)
+        .build()
+
+    val builder = MediaItem.Builder()
+        .setUri(uri)
+        .setMediaId("external:$uri")
+        .setMediaMetadata(metadata)
+    if (mime != null) builder.setMimeType(mime)
+
+    return ExternalMedia(builder.build(), isVideo)
 }

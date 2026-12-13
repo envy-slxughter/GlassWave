@@ -12,6 +12,8 @@
 
     <!-- Audio effects (Equalizer / BassBoost). -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Experimental beat-reactive pulse (Visualizer). Requested only when enabled. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Background playback service + media notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -32,13 +34,38 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.GlassWave">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Open with GlassWave for external audio and MP4 files. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="video/mp4" />
+            </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".widget.GlassWaveWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.glasswave.widget.PREV" />
+                <action android:name="com.glasswave.widget.PLAY_PAUSE" />
+                <action android:name="com.glasswave.widget.NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/glasswave_widget_info" />
+        </receiver>
 
         <service
             android:name=".playback.PlaybackService"

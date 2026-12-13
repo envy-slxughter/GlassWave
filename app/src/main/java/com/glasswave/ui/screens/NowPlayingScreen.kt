@@ -1,8 +1,13 @@
 ﻿package com.glasswave.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
+import android.media.audiofx.Visualizer
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -69,6 +74,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,13 +84,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -111,20 +124,27 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.glasswave.data.BackgroundMode
+import com.glasswave.data.BeatRimMode
 import com.glasswave.data.GlassQuality
+import com.glasswave.data.SleepTimerPreset
 import com.glasswave.data.Track
+import com.glasswave.playback.BeatAudioSession
 import com.glasswave.playback.NowPlayingState
 import com.glasswave.playback.QueueEntry
 import com.glasswave.playback.QueueState
 import com.glasswave.ui.glass.ChevronGlyph
 import com.glasswave.ui.glass.FullscreenGlyph
+import com.glasswave.ui.glass.GlassCircleButton
 import com.glasswave.ui.glass.ScreenRotationGlyph
 import com.glasswave.ui.glass.GlyphType
+import com.glasswave.ui.glass.GlassPillButton
 import com.glasswave.ui.glass.LiquidButton
+import com.glasswave.ui.glass.LiquidGlassSwitch
 import com.glasswave.ui.glass.LiquidGlassTabBar
 import com.glasswave.ui.glass.LocalGlassQuality
 import com.glasswave.ui.glass.MusicNoteGlyph
@@ -154,9 +174,12 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun NowPlayingScreen(
@@ -165,6 +188,8 @@ fun NowPlayingScreen(
     quality: GlassQuality,
     positionMs: State<Long>,
     backgroundMode: BackgroundMode,
+    videoPlayAsAudio: Boolean,
+    onVideoPlayAsAudioChange: (Boolean) -> Unit,
     doubleTapSeekEnabled: Boolean,
     onSeekTo: (Long) -> Unit,
     likedSongIds: Set<Long>,
@@ -182,6 +207,14 @@ fun NowPlayingScreen(
     playbackSpeed: Float,
     showSongSpeedControl: Boolean,
     onSpeedChange: (Float) -> Unit,
+    experimentalPitchControl: Boolean,
+    playbackPitch: Float,
+    onPitchChange: (Float) -> Unit,
+    linkSpeedPitch: Boolean,
+    onLinkSpeedPitchChange: (Boolean) -> Unit,
+    sleepPreset: SleepTimerPreset,
+    sleepDeadline: Long,
+    beatPulseEnabled: Boolean,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -191,9 +224,17 @@ fun NowPlayingScreen(
     LaunchedEffect(state.playWhenReady) { optimisticPlaying = null }
     val playing = optimisticPlaying ?: state.playWhenReady
 
-    // Speed selector and VLC-style "play video as audio" mode.
+    // Bass energy for the experimental rim pulse (visualizer, or a gentle fallback).
+    val beatEnergy: State<Float> = if (beatPulseEnabled) {
+        rememberBeatEnergy()
+    } else {
+        remember { mutableStateOf(0f) }
+    }
+    // Dominant album colour for the Album Aura rim (warm-white fallback).
+    val albumAuraColor = rememberAlbumAuraColor(state.artworkUri)
+
+    // Speed selector. Audio/Video mode is hoisted so external files can pick it.
     var showSpeedSelector by remember { mutableStateOf(false) }
-    var videoPlayAsAudio by remember { mutableStateOf(false) }
 
     // Slide the sheet in with a graphicsLayer translation (no layout offset changes).
     var appeared by remember { mutableStateOf(false) }
@@ -407,7 +448,9 @@ fun NowPlayingScreen(
                     modifier = Modifier.align(Alignment.Center)
                 )
                 Row(
-                    Modifier.align(Alignment.CenterEnd),
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .graphicsLayer { clip = false },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -461,6 +504,20 @@ fun NowPlayingScreen(
             Box(
                 Modifier
                     .size(artSize)
+                    // Beat rim is drawn strictly OUTSIDE the cover, before the clip.
+                    .then(
+                        if (beatPulseEnabled) {
+                            Modifier.beatRim(
+                                energy = beatEnergy,
+                                mode = BeatRimMode.PURE_GLASS,
+                                intensity = 1f,
+                                cornerRadius = if (state.isVideo) 24.dp else 32.dp,
+                                auraColor = albumAuraColor
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(RoundedCornerShape(if (state.isVideo) 24.dp else 32.dp))
                     .pointerInput(doubleTapSeekEnabled, state.durationMs) {
                         if (!doubleTapSeekEnabled) return@pointerInput
@@ -524,7 +581,6 @@ fun NowPlayingScreen(
                     backdrop = controlsBackdrop,
                     quality = quality
                 )
-
             }
 
             if (state.isVideo) {
@@ -537,7 +593,7 @@ fun NowPlayingScreen(
                     LiquidGlassTabBar(
                         tabs = listOf("Audio", "Video"),
                         selected = if (videoPlayAsAudio) 0 else 1,
-                        onSelect = { videoPlayAsAudio = it == 0 },
+                        onSelect = { onVideoPlayAsAudioChange(it == 0) },
                         backdrop = backdrop,
                         quality = quality,
                         compact = true,
@@ -632,7 +688,9 @@ fun NowPlayingScreen(
 
             // Shuffle, repeat, queue and speed as tactile circular glass buttons.
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { clip = false },
                 horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -699,6 +757,15 @@ fun NowPlayingScreen(
                 onSpeedChange = onSpeedChange,
                 backdrop = controlsBackdrop,
                 quality = quality,
+                pitchEnabled = experimentalPitchControl,
+                pitch = playbackPitch,
+                onPitchChange = onPitchChange,
+                linkSpeedPitch = linkSpeedPitch,
+                onLinkSpeedPitchChange = onLinkSpeedPitchChange,
+                sleepPreset = sleepPreset,
+                sleepDeadline = sleepDeadline,
+                positionMs = positionMs,
+                durationMs = state.durationMs,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 24.dp, end = 24.dp, bottom = 182.dp)
@@ -986,7 +1053,6 @@ fun QueueOverlay(
             Modifier
                 .fillMaxWidth()
                 .padding(16.dp)
-                .clip(RoundedCornerShape(28.dp))
                 .liquidGlass(backdrop, quality, RoundedCornerShape(28.dp), radius = 24.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -994,7 +1060,10 @@ fun QueueOverlay(
                 ) {}
                 .padding(18.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.graphicsLayer { clip = false },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text("Up Next", style = MaterialTheme.typography.titleLarge, color = Mist)
                     Text(
@@ -1101,7 +1170,7 @@ fun QueueOverlay(
                                 dragging = dragging,
                                 dragOffsetY = if (dragging) dragOffsetY else 0f,
                                 modifier = if (dragging) {
-                                    Modifier.zIndex(2f)
+                                    Modifier.zIndex(10f)
                                 } else {
                                     // Neighbours glide out of the way instead of overlapping.
                                     Modifier.animateItem()
@@ -1352,36 +1421,11 @@ private fun QueuePill(
     backdrop: Backdrop,
     quality: GlassQuality
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
-        label = "queuePillScale"
-    )
-    Box(
-        Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
-            .border(
-                width = 1.dp,
-                color = if (GlassTheme.isDark) {
-                    Color.White.copy(alpha = 0.14f)
-                } else {
-                    Color.White.copy(alpha = 0.75f)
-                },
-                shape = CircleShape
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+    GlassPillButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        quality = quality,
+        radius = 12.dp
     ) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = Mist)
     }
@@ -1597,6 +1641,8 @@ private fun VideoFullscreen(
                         onSpeedChange = onSpeedChange,
                         backdrop = backdrop,
                         quality = quality,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 76.dp, start = 12.dp, end = 12.dp)
@@ -1664,6 +1710,7 @@ private fun FullscreenPill(
 }
 
 private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val PITCH_PRESETS = listOf("Slowed" to 0.85f, "Normal" to 1.0f, "Nightcore" to 1.20f)
 
 /** "1x", "1.25x", "0.75x", ... */
 private fun formatSpeed(speed: Float): String {
@@ -1689,12 +1736,12 @@ private fun GlassCircleAction(
 ) {
     // Exactly the Home Screen button: LiquidButton = glassGesture + liquidGlass sharing one
     // GlassInteractionState, so press squash, drag stretch and spring-back are identical.
-    LiquidButton(
+    GlassCircleButton(
+        onClick = onClick,
         backdrop = backdrop,
         quality = quality,
         modifier = modifier,
-        size = size,
-        onClick = onClick
+        size = size
     ) {
         if (active) {
             Box(
@@ -1733,10 +1780,8 @@ private fun SpeedPill(
 }
 
 /**
- * Floating speed card: live readout, reset, a snapping glass slider and presets.
- *
- * Every slider move calls [onSpeedChange], which applies the speed to the player and
- * persists it immediately.
+ * Floating speed card: live readout, reset, slim scrubbers, presets, optional pitch
+ * controls and the sleep-timer countdown.
  */
 @Composable
 private fun SpeedPopoverCard(
@@ -1744,20 +1789,31 @@ private fun SpeedPopoverCard(
     onSpeedChange: (Float) -> Unit,
     backdrop: Backdrop,
     quality: GlassQuality,
-    modifier: Modifier = Modifier
+    positionMs: State<Long>,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+    pitchEnabled: Boolean = false,
+    pitch: Float = 1f,
+    onPitchChange: (Float) -> Unit = {},
+    linkSpeedPitch: Boolean = true,
+    onLinkSpeedPitchChange: (Boolean) -> Unit = {},
+    sleepPreset: SleepTimerPreset = SleepTimerPreset.OFF,
+    sleepDeadline: Long = 0L
 ) {
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .liquidGlass(backdrop, quality, RoundedCornerShape(20.dp), radius = 18.dp)
-            // High-contrast frosted backing: text and slider stay legible over video.
+            .graphicsLayer { clip = false }
+            .liquidGlass(backdrop, quality, RoundedCornerShape(26.dp), radius = 22.dp)
+            // Balanced translucent backing, drawn to the rounded shape without
+            // clipping children (dragged pills may leave the card).
             .background(
-                if (GlassTheme.isDark) {
-                    Color(0xFF141416).copy(alpha = 0.82f)
+                color = if (GlassTheme.isDark) {
+                    Color(0xFF121216).copy(alpha = 0.62f)
                 } else {
-                    Color(0xFFFFFFFF).copy(alpha = 0.88f)
-                }
+                    Color(0xFFFFFFFF).copy(alpha = 0.72f)
+                },
+                shape = RoundedCornerShape(26.dp)
             )
             .padding(14.dp)
     ) {
@@ -1770,67 +1826,197 @@ private fun SpeedPopoverCard(
             )
             Text(formatSpeed(speed), style = MaterialTheme.typography.titleMedium, color = Accent)
             Spacer(Modifier.width(10.dp))
-            Box(
-                Modifier
-                    .clip(CircleShape)
-                    .background(GlassTheme.overlay(0.08f))
-                    .clickable { onSpeedChange(1.0f) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            GlassPillButton(
+                onClick = {
+                    // Reset BOTH speed and pitch back to Normal (1x).
+                    onSpeedChange(1.0f)
+                    onPitchChange(1.0f)
+                },
+                backdrop = backdrop,
+                quality = quality,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text("Reset", style = MaterialTheme.typography.labelSmall, color = MistDim)
             }
         }
+
+        if (sleepPreset != SleepTimerPreset.OFF) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Sleep ${sleepRemainingLabel(sleepPreset, sleepDeadline, positionMs, durationMs)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Accent
+            )
+        }
+
         Spacer(Modifier.height(8.dp))
-        SpeedSlider(
-            speed = speed,
-            onSpeedChange = onSpeedChange
+        SlimSlider(
+            value = speed,
+            range = 0.5f..2.0f,
+            step = 0.05f,
+            onValueChange = onSpeedChange
         )
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SPEED_OPTIONS.forEach { option ->
-                val selected = abs(option - speed) < 0.001f
-                val interaction = rememberGlassInteraction()
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .glassGesture(interaction, onClick = { onSpeedChange(option) })
-                        .liquidGlass(
-                            backdrop,
-                            quality,
-                            CircleShape,
-                            radius = 9.dp,
-                            interaction = interaction
-                        )
-                        .background(
-                            if (selected) Accent.copy(alpha = 0.16f) else Color.Transparent
-                        )
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        formatSpeed(option),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) Accent else MistDim
+        // Two spacious rows of three so no speed pill is cramped.
+        SPEED_OPTIONS.chunked(3).forEach { row ->
+            Row(
+                Modifier.graphicsLayer { clip = false },
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                row.forEach { option ->
+                    SpeedPresetChip(
+                        label = formatSpeed(option),
+                        selected = abs(speed - option) < 0.01f,
+                        onClick = { onSpeedChange(option) },
+                        backdrop = backdrop,
+                        quality = quality,
+                        modifier = Modifier.weight(1f)
                     )
                 }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+
+        if (pitchEnabled) {
+            Spacer(Modifier.height(12.dp))
+            // Linked mode mirrors the speed, so the pitch controls are inert and dimmed.
+            Column(
+                Modifier
+                    .alpha(if (linkSpeedPitch) 0.32f else 1f)
+                    .graphicsLayer { clip = false }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Pitch",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Mist,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        formatSpeed(pitch),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Accent
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                SlimSlider(
+                    value = pitch,
+                    range = 0.5f..1.5f,
+                    step = 0.05f,
+                    enabled = !linkSpeedPitch,
+                    onValueChange = onPitchChange
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.graphicsLayer { clip = false },
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PITCH_PRESETS.forEach { (label, preset) ->
+                        SpeedPresetChip(
+                            label = label,
+                            selected = abs(pitch - preset) < 0.01f,
+                            onClick = { onPitchChange(preset) },
+                            backdrop = backdrop,
+                            quality = quality,
+                            modifier = Modifier.weight(1f),
+                            enabled = !linkSpeedPitch
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Link Speed & Pitch",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Mist,
+                    modifier = Modifier.weight(1f)
+                )
+                LiquidGlassSwitch(
+                    checked = linkSpeedPitch,
+                    onCheckedChange = onLinkSpeedPitchChange
+                )
             }
         }
     }
 }
 
-/** 0.5x..2.0x Apple-style scrubber: 4dp track, glowing fill and a scaling glass thumb. */
+/** Speed/pitch preset chip with calm drag physics. */
 @Composable
-private fun SpeedSlider(
-    speed: Float,
-    onSpeedChange: (Float) -> Unit
+private fun SpeedPresetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
-    val fraction = ((speed - 0.5f) / 1.5f).coerceIn(0f, 1f)
-    var isDraggingSpeed by remember { mutableStateOf(false) }
+    GlassPillButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        quality = quality,
+        modifier = modifier,
+        enabled = enabled,
+        selected = selected,
+        radius = 9.dp,
+        contentPadding = PaddingValues(vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 13.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = when {
+                !enabled -> MistDim
+                selected -> if (GlassTheme.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                else -> MistDim
+            },
+            maxLines = 1
+        )
+    }
+}
+
+/** Countdown label for the sleep timer, one-second resolution. */
+@Composable
+private fun sleepRemainingLabel(
+    preset: SleepTimerPreset,
+    deadline: Long,
+    positionMs: State<Long>,
+    durationMs: Long
+): String {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(preset, deadline) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val remaining = when (preset) {
+        SleepTimerPreset.OFF -> 0L
+        SleepTimerPreset.END_OF_TRACK -> (durationMs - positionMs.value).coerceAtLeast(0L)
+        else -> (deadline - now).coerceAtLeast(0L)
+    }
+    val totalSeconds = remaining / 1000L
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+/** Slim expanding scrubber shared by speed and pitch, snapping to [step]. */
+@Composable
+private fun SlimSlider(
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    enabled: Boolean = true,
+    onValueChange: (Float) -> Unit
+) {
+    val fraction = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    var dragging by remember { mutableStateOf(false) }
     val barHeight by animateDpAsState(
-        targetValue = if (isDraggingSpeed) 14.dp else 6.dp,
+        targetValue = if (dragging) 13.dp else 6.dp,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 400f),
-        label = "speedBarHeight"
+        label = "slimBarHeight"
     )
     val activeFill = if (GlassTheme.isDark) Color.White else Color.Black
     val trackColor = if (GlassTheme.isDark) {
@@ -1843,27 +2029,35 @@ private fun SpeedSlider(
         Modifier
             .fillMaxWidth()
             .height(34.dp)
-            .pointerInput(Unit) {
+            .pointerInput(range, step, enabled) {
+                if (!enabled) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    isDraggingSpeed = true
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    dragging = true
                     val width = size.width.toFloat().coerceAtLeast(1f)
                     fun update(x: Float) {
                         val f = (x / width).coerceIn(0f, 1f)
-                        val raw = 0.5f + f * 1.5f
-                        onSpeedChange(
-                            ((raw / 0.05f).roundToInt() * 0.05f).coerceIn(0.5f, 2.0f)
+                        val raw = range.start + f * (range.endInclusive - range.start)
+                        onValueChange(
+                            ((raw / step).roundToInt() * step)
+                                .coerceIn(range.start, range.endInclusive)
                         )
                     }
                     update(down.position.x)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        change.consume()
-                        update(change.position.x)
+                    var change = down
+                    while (change.pressed) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val next = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (next.pressed) {
+                            next.consume()
+                            update(next.position.x)
+                        }
+                        change = next
                     }
-                    isDraggingSpeed = false
+                    dragging = false
                 }
             },
         contentAlignment = Alignment.CenterStart
@@ -1884,3 +2078,163 @@ private fun SpeedSlider(
         )
     }
 }
+
+/**
+ * Bass energy (0..1) from the live ExoPlayer audio session, or a gentle synthetic pulse
+ * when the Visualizer is unavailable.
+ */
+@Composable
+private fun rememberBeatEnergy(): State<Float> {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val energy = remember { mutableStateOf(0f) }
+
+    DisposableEffect(Unit) {
+        var visualizer: Visualizer? = null
+        val sessionId = BeatAudioSession.audioSessionId
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (granted && sessionId > 0) {
+            runCatching {
+                val v = Visualizer(sessionId)
+                v.captureSize = Visualizer.getCaptureSizeRange()[0]
+                v.setDataCaptureListener(
+                    object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(
+                            visualizer: Visualizer?,
+                            waveform: ByteArray?,
+                            samplingRate: Int
+                        ) = Unit
+
+                        override fun onFftDataCapture(
+                            visualizer: Visualizer?,
+                            fft: ByteArray?,
+                            samplingRate: Int
+                        ) {
+                            if (fft == null) return
+                            // Lowest bins = bass. FFT magnitudes are signed bytes.
+                            var sum = 0f
+                            val bins = minOf(16, fft.size - 2)
+                            var i = 2
+                            while (i < bins) {
+                                sum += hypot(fft[i].toFloat(), fft[i + 1].toFloat())
+                                i += 2
+                            }
+                            energy.value = (sum / (bins / 4f) / 128f).coerceIn(0f, 1f)
+                        }
+                    },
+                    Visualizer.getMaxCaptureRate() / 2,
+                    false,
+                    true
+                )
+                v.enabled = true
+                visualizer = v
+            }
+        }
+
+        // Fallback so the rim still breathes when the visualizer is unavailable.
+        val fallback = scope.launch {
+            var t = 0f
+            while (true) {
+                delay(50)
+                if (visualizer == null) {
+                    t += 0.06f
+                    energy.value = 0.22f + 0.22f * kotlin.math.sin(t)
+                }
+            }
+        }
+
+        onDispose {
+            fallback.cancel()
+            runCatching { visualizer?.enabled = false }
+            runCatching { visualizer?.release() }
+            energy.value = 0f
+        }
+    }
+    return energy
+}
+
+/**
+ * Clean, subtle beat rim drawn strictly outside the cover: a crisp white specular edge
+ * (1dp -> 2dp) plus a soft ambient halo, either pure glass or tinted by the album colour.
+ */
+private fun Modifier.beatRim(
+    energy: State<Float>,
+    mode: BeatRimMode,
+    intensity: Float,
+    cornerRadius: Dp,
+    auraColor: Color
+): Modifier = drawBehind {
+    val e = (energy.value.coerceIn(0f, 1f) * intensity).coerceIn(0f, 2f)
+    val radius = cornerRadius.toPx()
+    val expand = (1f + 1.5f * e).dp.toPx()
+    val base = if (mode == BeatRimMode.ALBUM_GLOW) auraColor else Color.White
+
+    // Soft ambient halo just outside the card.
+    drawRoundRect(
+        color = base,
+        topLeft = Offset(-expand * 2f, -expand * 2f),
+        size = Size(size.width + expand * 4f, size.height + expand * 4f),
+        cornerRadius = CornerRadius(radius + expand * 2f),
+        alpha = (0.03f + 0.05f * e).coerceIn(0f, 0.12f),
+        style = Stroke(width = expand)
+    )
+    // Crisp specular rim hugging the outer perimeter.
+    drawRoundRect(
+        color = base,
+        topLeft = Offset(-expand, -expand),
+        size = Size(size.width + expand * 2f, size.height + expand * 2f),
+        cornerRadius = CornerRadius(radius + expand),
+        alpha = (0.25f + 0.35f * e).coerceIn(0f, 0.6f),
+        style = Stroke(width = (1f + 0.5f * e).dp.toPx())
+    )
+}
+
+
+/** Dominant colour of the cover, used by the Album Aura rim (warm-white fallback). */
+@Composable
+private fun rememberAlbumAuraColor(artworkUri: Uri?): Color {
+    val context = LocalContext.current
+    val fallback = Color(0xFFFFE0B2)
+    val color by produceState(fallback, artworkUri) {
+        if (artworkUri == null) {
+            value = fallback
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(artworkUri)?.use { stream ->
+                    val bitmap = BitmapFactory.decodeStream(stream)
+                        ?: return@runCatching fallback
+                    var r = 0L
+                    var g = 0L
+                    var b = 0L
+                    var n = 0L
+                    var x = 0
+                    while (x < bitmap.width) {
+                        var y = 0
+                        while (y < bitmap.height) {
+                            val px = bitmap.getPixel(x, y)
+                            r += (px shr 16) and 0xFF
+                            g += (px shr 8) and 0xFF
+                            b += px and 0xFF
+                            n++
+                            y += 4
+                        }
+                        x += 4
+                    }
+                    if (n == 0L) {
+                        fallback
+                    } else {
+                        Color((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+                    }
+                } ?: fallback
+            }.getOrDefault(fallback)
+        }
+    }
+    return color
+}
+

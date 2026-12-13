@@ -114,6 +114,8 @@ import com.glasswave.data.toVideoFolders
 import com.glasswave.ui.LibraryState
 import com.glasswave.ui.glass.ChevronGlyph
 import com.glasswave.ui.glass.CloseGlyph
+import com.glasswave.ui.glass.GlassCircleButton
+import com.glasswave.ui.glass.GlassPillButton
 import com.glasswave.ui.glass.GlassSearchField
 import com.glasswave.ui.glass.GlyphType
 import com.glasswave.ui.glass.LiquidButton
@@ -158,81 +160,7 @@ enum class LibrarySection(val label: String) {
 /** Videos tab layout: VLC-style folder grid or one flat list. */
 private enum class VideoView { Folders, All }
 
-/**
- * Free-drag spring physics for the Videos tab's glass buttons.
- *
- * The transform is the outermost modifier (zIndex + graphicsLayer applied before
- * clip/liquidGlass), so the whole capsule, specular rim and label travel together. Drag
- * deltas are captured and consumed in the Initial pass so list scrolling can never steal
- * the gesture, while a clean tap still fires [onClick].
- */
-@Composable
-private fun Modifier.videoGlassDrag(onClick: () -> Unit): Modifier {
-    val scope = rememberCoroutineScope()
-    val currentOnClick by rememberUpdatedState(onClick)
-    val scale = remember { Animatable(1f) }
-    val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    var isDragging by remember { mutableStateOf(false) }
-    // Calm return: well damped with no slingshot past rest, like the Settings/Search circles.
-    val settle = spring<Offset>(
-        dampingRatio = 0.72f,
-        stiffness = 380f,
-        visibilityThreshold = Offset(0.5f, 0.5f)
-    )
-    val scaleSettle = spring<Float>(dampingRatio = 0.72f, stiffness = 380f)
 
-    return this
-        .zIndex(if (isDragging) 20f else 0f)
-        .graphicsLayer {
-            translationX = dragOffset.value.x
-            translationY = dragOffset.value.y
-            scaleX = scale.value
-            scaleY = scale.value
-        }
-        .pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(
-                    requireUnconsumed = false,
-                    pass = PointerEventPass.Initial
-                )
-                isDragging = true
-                // Gentle press dip, never a dramatic squash.
-                scope.launch { scale.animateTo(0.96f, scaleSettle) }
-
-                var total = Offset.Zero
-                var canceled = false
-                var change = down
-                while (change.pressed) {
-                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                    val next = event.changes.firstOrNull { it.id == down.id }
-                    if (next == null) {
-                        canceled = true
-                        break
-                    }
-                    val delta = next.positionChange()
-                    if (delta != Offset.Zero) {
-                        // Light resistance: the pill trails the finger instead of matching it.
-                        total += delta * 0.45f
-                        next.consume()
-                        scope.launch { dragOffset.snapTo(total) }
-                    }
-                    change = next
-                }
-
-                isDragging = false
-                val tapped = !canceled && total.getDistance() <= viewConfiguration.touchSlop
-                scope.launch {
-                    launch {
-                        // Subtle pop, capped at 1.03x, then settle.
-                        scale.animateTo(1.03f, scaleSettle)
-                        scale.animateTo(1f, scaleSettle)
-                    }
-                    launch { dragOffset.animateTo(Offset.Zero, settle) }
-                }
-                if (tapped) currentOnClick()
-            }
-        }
-}
 
 @Composable
 fun LibraryScreen(
@@ -744,7 +672,7 @@ fun LibraryScreen(
                         )
                     }
                 }
-                LiquidButton(
+                GlassCircleButton(
                     backdrop = backdrop,
                     quality = quality,
                     size = 48.dp,
@@ -795,7 +723,7 @@ fun LibraryScreen(
                 )
             }
             // Same clear refractive pane as the transport pill, not an opaque grey circle.
-            LiquidButton(
+            GlassCircleButton(
                 backdrop = backdrop,
                 quality = quality,
                 size = 42.dp,
@@ -958,7 +886,7 @@ fun LibraryScreen(
         }
     }
 
-    /** Glass pill for the Videos toolbar, using the Home Screen button interaction. */
+    /** Glass pill for the Videos toolbar, using the shared Home Screen button. */
     @Composable
     private fun VideoGlassPill(
         label: String,
@@ -968,15 +896,12 @@ fun LibraryScreen(
         selected: Boolean = false,
         tint: Color = if (selected) Accent else MistDim
     ) {
-        // Outermost transform: the whole capsule and label travel together.
-        Box(
-            Modifier
-                .height(38.dp)
-                .videoGlassDrag(onClick)
-                .clip(CircleShape)
-                .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center
+        GlassPillButton(
+            onClick = onClick,
+            backdrop = backdrop,
+            quality = quality,
+            modifier = Modifier.height(38.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
                 label,
@@ -1042,13 +967,11 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .videoGlassDrag(onBack)
-                    .clip(CircleShape)
-                    .liquidGlass(backdrop, quality, CircleShape, radius = 14.dp),
-                contentAlignment = Alignment.Center
+            GlassCircleButton(
+                backdrop = backdrop,
+                quality = quality,
+                size = 42.dp,
+                onClick = onBack
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
