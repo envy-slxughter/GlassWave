@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GlassWave — Liquid Glass Music & Video Player</title>
+  <title>GlassWave</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -66,11 +66,167 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      overflow-x: hidden;
       transition: background-color 0.35s cubic-bezier(0.22, 1, 0.36, 1),
                   color 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
     }
 
+    /* =========================================================
+       INTRO OVERLAY ("Hey there." -> "let me introduce" -> "GLASSWAVE")
+       ========================================================= */
+    .intro-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background-color: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      user-select: none;
+      transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+                  filter 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .intro-screen.dismissed {
+      opacity: 0;
+      transform: scale(1.04);
+      filter: blur(14px);
+      pointer-events: none;
+    }
+
+    .intro-stage {
+      position: relative;
+      width: 100%;
+      max-width: 760px;
+      height: 290px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    .intro-step {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(20px) scale(0.95);
+      filter: blur(10px);
+      transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 0.8s cubic-bezier(0.22, 1, 0.36, 1),
+                  filter 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .intro-step.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+      filter: blur(0);
+    }
+
+    .intro-step.exit {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-20px) scale(1.03);
+      filter: blur(10px);
+    }
+
+    .greeting-word {
+      font-size: clamp(3rem, 8.5vw, 5.6rem);
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      color: var(--text);
+    }
+
+    .introduce-text {
+      font-size: clamp(1.35rem, 3.6vw, 2.2rem);
+      font-weight: 400;
+      letter-spacing: -0.015em;
+      color: var(--muted);
+    }
+
+    .intro-brand {
+      font-size: clamp(3.2rem, 9.2vw, 6.2rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 1.02;
+      background: linear-gradient(95deg, #67d4ff 0%, #86b7f7 52%, #a69ef2 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .continue-btn {
+      margin-top: 32px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 24px;
+      border-radius: 999px;
+      border: 1px solid var(--pill-border);
+      background: var(--pill-bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      opacity: 0;
+      transform: translateY(10px) scale(0.96);
+      transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.4s,
+                  transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+                  background-color 0.2s ease,
+                  border-color 0.2s ease;
+    }
+
+    .intro-step.active .continue-btn {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .continue-btn:hover {
+      background: var(--pill-hover-bg);
+      border-color: var(--pill-hover-border);
+      transform: translateY(-2px);
+    }
+
+    .continue-btn:active {
+      transform: scale(0.96);
+    }
+
+    .continue-btn svg {
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .continue-btn:hover svg {
+      transform: translateX(4px);
+    }
+
+    .intro-skip {
+      position: absolute;
+      bottom: 28px;
+      background: none;
+      border: none;
+      font-family: inherit;
+      font-size: 0.8rem;
+      color: var(--muted);
+      opacity: 0.55;
+      cursor: pointer;
+      padding: 8px 14px;
+      transition: opacity 0.2s ease;
+    }
+    .intro-skip:hover { opacity: 1; }
+    .intro-skip.hidden { opacity: 0; pointer-events: none; }
+
+    /* =========================================================
+       MAIN UWUAOSP-STYLE LAYOUT
+       ========================================================= */
     .shell {
       width: 100%;
       max-width: 1200px;
@@ -80,6 +236,15 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.1s,
+                  transform 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.1s;
+    }
+
+    .shell.revealed {
+      opacity: 1;
+      transform: translateY(0);
     }
 
     /* Header */
@@ -87,7 +252,6 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      animation: fadeDown 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     .nav-brand {
@@ -158,7 +322,6 @@
       flex-direction: column;
       align-items: flex-start;
       padding-left: 4%;
-      animation: fadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
     }
 
     .hero-title {
@@ -184,7 +347,7 @@
       font-size: 0.9rem;
     }
 
-    /* Right Stacked Cards */
+    /* Right Stacked Tinted Cards */
     .cards-stack {
       display: flex;
       flex-direction: column;
@@ -212,18 +375,9 @@
                   filter 0.25s ease;
     }
 
-    .feature-card:nth-child(1) {
-      background: var(--card-1);
-      animation: fadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both;
-    }
-    .feature-card:nth-child(2) {
-      background: var(--card-2);
-      animation: fadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
-    }
-    .feature-card:nth-child(3) {
-      background: var(--card-3);
-      animation: fadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.30s both;
-    }
+    .feature-card:nth-child(1) { background: var(--card-1); }
+    .feature-card:nth-child(2) { background: var(--card-2); }
+    .feature-card:nth-child(3) { background: var(--card-3); }
 
     .feature-card:hover {
       transform: translateY(-4px) scale(1.01);
@@ -274,7 +428,7 @@
       background: var(--arrow-hover);
     }
 
-    /* Background Decorative Shapes */
+    /* Decorative Geometric Watermark Shapes */
     .bg-shape {
       position: absolute;
       right: 36px;
@@ -297,7 +451,6 @@
       align-items: center;
       justify-content: space-between;
       font-size: 0.82rem;
-      animation: fadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.35s both;
     }
 
     .footer-left {
@@ -312,7 +465,7 @@
     }
     .footer-right:hover { color: var(--text); }
 
-    /* Interactive Detail Sheet Modal */
+    /* Detail Modal Sheet */
     .backdrop {
       position: fixed;
       inset: 0;
@@ -383,18 +536,6 @@
       gap: 10px;
     }
 
-    /* Keyframes */
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(18px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-
-    @keyframes fadeDown {
-      from { opacity: 0; transform: translateY(-12px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-
-    /* Responsive */
     @media (max-width: 820px) {
       .shell { padding: 22px 20px; }
       main {
@@ -412,11 +553,39 @@
   </style>
 </head>
 <body>
-  <div class="shell">
-    <!-- Top Bar -->
+  <!-- =========================================================
+       WELCOME INTRO ("Hey there." -> "let me introduce" -> "GLASSWAVE")
+       ========================================================= -->
+  <div class="intro-screen" id="introScreen" aria-label="Welcome to GlassWave">
+    <div class="intro-stage">
+      <div class="intro-step" id="step-greeting">
+        <span class="greeting-word">Hey there.</span>
+      </div>
+      <div class="intro-step" id="step-intro">
+        <span class="introduce-text">let me introduce</span>
+      </div>
+      <div class="intro-step" id="step-brand">
+        <span class="intro-brand">GLASSWAVE</span>
+        <button class="continue-btn" id="continueBtn">
+          Press to Continue
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <button class="intro-skip" id="skipIntroBtn">Skip intro</button>
+  </div>
+
+  <!-- =========================================================
+       MAIN PAGE (uwuaosp.uwuniverse.org/en/ STYLE)
+       ========================================================= -->
+  <div class="shell" id="mainShell">
     <header>
-      <a href="#" class="nav-brand">GlassWave</a>
+      <a href="#" class="nav-brand" id="replayBrand" title="Replay welcome intro">GlassWave</a>
       <div class="nav-actions">
+        <button class="pill-btn" id="replayBtn">Intro</button>
         <a class="pill-btn" href="https://github.com/envy-slxughter/GlassWave/releases" target="_blank" rel="noopener">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
@@ -424,7 +593,7 @@
           Releases
         </a>
         <button class="pill-btn icon-circle-btn" id="themeToggle" aria-label="Toggle theme">
-          <svg id="sunIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="4"></circle>
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
@@ -432,7 +601,6 @@
       </div>
     </header>
 
-    <!-- Main Split Section -->
     <main>
       <div class="hero-left">
         <h1 class="hero-title">GlassWave</h1>
@@ -443,13 +611,13 @@
             </svg>
             GitHub
           </a>
-          <a class="pill-btn" href="https://github.com/envy-slxughter/GlassWave/releases/latest" target="_blank" rel="noopener">
+          <a class="pill-btn" id="heroApkBtn" href="https://github.com/envy-slxughter/GlassWave/releases/latest" target="_blank" rel="noopener">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            Download APK
+            <span id="apkLabel">Download APK</span>
           </a>
         </div>
       </div>
@@ -470,7 +638,6 @@
               <polyline points="12 5 19 12 12 19"></polyline>
             </svg>
           </span>
-          <!-- Circle Watermark -->
           <svg class="bg-shape" viewBox="0 0 100 100">
             <circle cx="50" cy="50" r="46" fill="currentColor" />
           </svg>
@@ -492,7 +659,6 @@
               <polyline points="12 5 19 12 12 19"></polyline>
             </svg>
           </span>
-          <!-- Organic Blob Watermark -->
           <svg class="bg-shape" viewBox="0 0 200 200">
             <path fill="currentColor" d="M44.7,-76.4C58.8,-69.2,71.8,-59.1,79.6,-45.8C87.4,-32.6,90,-16.3,88.5,-0.9C87,14.6,81.4,29.2,73.1,42.2C64.8,55.2,53.8,66.6,40.5,74.2C27.2,81.8,11.6,85.6,-3.4,91.5C-18.4,97.4,-36.8,105.4,-51.2,99.5C-65.6,93.6,-76,73.8,-82.8,55.2C-89.6,36.6,-92.8,19.3,-91.4,2.4C-90,-14.5,-84,-31,-74.3,-44.6C-64.6,-58.2,-51.2,-68.9,-36.8,-75.9C-22.4,-82.9,-7,-86.2,7.3,-83.8C21.6,-81.4,30.6,-83.6,44.7,-76.4Z" transform="translate(100 100)" />
           </svg>
@@ -512,7 +678,6 @@
               <polyline points="12 5 19 12 12 19"></polyline>
             </svg>
           </span>
-          <!-- Starburst / Scallop Watermark -->
           <svg class="bg-shape" viewBox="0 0 200 200">
             <path fill="currentColor" d="M100,10 C115,10 122,32 136,38 C150,44 172,34 182,45 C192,56 180,77 185,91 C190,105 205,120 198,134 C191,148 168,147 157,158 C146,169 149,192 135,198 C121,204 106,187 91,187 C76,187 61,204 47,198 C33,192 36,169 25,158 C14,147 -9,148 -16,134 C-23,120 -8,105 -3,91 C2,77 -10,56 0,45 C10,34 32,44 46,38 C60,32 67,10 100,10 Z" />
           </svg>
@@ -520,7 +685,6 @@
       </div>
     </main>
 
-    <!-- Footer -->
     <footer>
       <span class="footer-left">GlassWave</span>
       <a class="footer-right" href="https://github.com/envy-slxughter/GlassWave" target="_blank" rel="noopener">Android • Jetpack Compose</a>
@@ -536,21 +700,123 @@
       </div>
       <div class="modal-body" id="modalBody"></div>
       <div class="modal-actions">
-        <a class="pill-btn" href="https://github.com/envy-slxughter/GlassWave/releases/latest" target="_blank" rel="noopener">Get Latest APK</a>
+        <a class="pill-btn" id="modalApkBtn" href="https://github.com/envy-slxughter/GlassWave/releases/latest" target="_blank" rel="noopener">Get Latest APK</a>
       </div>
     </div>
   </div>
 
   <script>
-    // Dark / Light Mode Toggle
+    // =========================================================
+    // 1. INTRO SEQUENCE ("Hey there." -> "let me introduce" -> "GLASSWAVE")
+    // =========================================================
+    const introScreen = document.getElementById("introScreen");
+    const mainShell = document.getElementById("mainShell");
+    const skipIntroBtn = document.getElementById("skipIntroBtn");
+    const continueBtn = document.getElementById("continueBtn");
+
+    const steps = [
+      { el: document.getElementById("step-greeting"), duration: 1400 },
+      { el: document.getElementById("step-intro"),    duration: 1600 },
+      { el: document.getElementById("step-brand"),    duration: null }
+    ];
+
+    let introTimers = [];
+    let introFinished = false;
+    let onFinale = false;
+
+    function finishIntro() {
+      if (introFinished) return;
+      introFinished = true;
+      introTimers.forEach(clearTimeout);
+      introScreen.classList.add("dismissed");
+      mainShell.classList.add("revealed");
+    }
+
+    function jumpToFinale() {
+      if (onFinale || introFinished) return;
+      introTimers.forEach(clearTimeout);
+      steps.forEach((s, i) => {
+        if (i < steps.length - 1) {
+          s.el.classList.remove("active");
+          s.el.classList.add("exit");
+        } else {
+          s.el.classList.add("active");
+        }
+      });
+      onFinale = true;
+      skipIntroBtn.classList.add("hidden");
+    }
+
+    function playIntro() {
+      introTimers.forEach(clearTimeout);
+      introTimers = [];
+      introFinished = false;
+      onFinale = false;
+
+      introScreen.classList.remove("dismissed");
+      mainShell.classList.remove("revealed");
+      skipIntroBtn.classList.remove("hidden");
+      steps.forEach(s => s.el.classList.remove("active", "exit"));
+
+      let elapsed = 200;
+      steps.forEach((step, idx) => {
+        introTimers.push(setTimeout(() => {
+          step.el.classList.add("active");
+          if (idx === steps.length - 1) {
+            onFinale = true;
+            skipIntroBtn.classList.add("hidden");
+          }
+        }, elapsed));
+
+        if (step.duration !== null) {
+          elapsed += step.duration;
+          introTimers.push(setTimeout(() => {
+            step.el.classList.remove("active");
+            step.el.classList.add("exit");
+          }, elapsed - 320));
+        }
+      });
+    }
+
+    continueBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      finishIntro();
+    });
+
+    skipIntroBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      jumpToFinale();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (introFinished) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (onFinale) finishIntro();
+        else jumpToFinale();
+      }
+    });
+
+    document.getElementById("replayBtn").addEventListener("click", playIntro);
+    document.getElementById("replayBrand").addEventListener("click", (e) => {
+      e.preventDefault();
+      playIntro();
+    });
+
+    playIntro();
+
+    // =========================================================
+    // 2. DARK / LIGHT THEME TOGGLE
+    // =========================================================
     const root = document.documentElement;
-    const themeToggle = document.getElementById("themeToggle");
-    themeToggle.addEventListener("click", () => {
+    document.getElementById("themeToggle").addEventListener("click", () => {
       const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
       root.setAttribute("data-theme", next);
     });
 
-    // Interactive Card Modals
+    // =========================================================
+    // 3. INTERACTIVE CARD MODALS
+    // =========================================================
     const modalContent = {
       features: {
         title: "Features & Glass UI",
@@ -605,6 +871,24 @@
     backdrop.addEventListener("click", (e) => {
       if (e.target === backdrop) backdrop.classList.remove("open");
     });
+
+    // =========================================================
+    // 4. AUTO-DETECT LATEST RELEASE APK (SILENT FALLBACK)
+    // =========================================================
+    fetch("https://api.github.com/repos/envy-slxughter/GlassWave/releases/latest")
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (!data || !data.tag_name) return;
+        document.getElementById("apkLabel").textContent = `Download APK (${data.tag_name})`;
+        const apkAsset = Array.isArray(data.assets)
+          ? data.assets.find(a => a.name && a.name.endsWith(".apk"))
+          : null;
+        if (apkAsset && apkAsset.browser_download_url) {
+          document.getElementById("heroApkBtn").href = apkAsset.browser_download_url;
+          document.getElementById("modalApkBtn").href = apkAsset.browser_download_url;
+        }
+      })
+      .catch(() => {});
   </script>
 </body>
 </html>
