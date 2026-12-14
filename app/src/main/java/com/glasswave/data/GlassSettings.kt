@@ -1,6 +1,8 @@
 package com.glasswave.data
 
 import android.content.Context
+import androidx.annotation.DrawableRes
+import com.glasswave.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -37,6 +39,22 @@ enum class SleepTimerPreset(val label: String, val minutes: Int) {
 enum class BeatRimMode(val label: String) {
     PURE_GLASS("Pure Glass"),
     ALBUM_GLOW("Album Glow")
+}
+
+/** Global motion feel. FAST keeps the current snappy timing. */
+enum class AnimationSpeed(val label: String) {
+    FAST("Fast"),
+    RELAXED("Relaxed")
+}
+
+/** Full-bleed Shinkai wallpaper presets shown in Customization -> Backgrounds. */
+enum class WallpaperPreset(val label: String, @DrawableRes val resId: Int) {
+    NONE("None", 0),
+    COSMIC_BLUE("Cosmic Blue", R.drawable.cosmic_blue_shinkai),
+    GLOWING_GOLDEN("Glowing Golden", R.drawable.glowing_golden_shinkai),
+    MAGENTA_FLOW("Magenta Flow", R.drawable.magenta_flow_shinkai),
+    CRIMSON_GLOW("Crimson Glow", R.drawable.crimson_glow_shinkai),
+    EMERALD_AQUA("Emerald Aqua", R.drawable.emerald_aqua_shinkai)
 }
 
 /**
@@ -79,6 +97,10 @@ object GlassSettings {
     private const val KEY_BEAT_RIM_MODE = "beat_rim_mode"
     private const val KEY_BEAT_INTENSITY = "beat_pulse_intensity"
     private const val KEY_GLASS_PRESS = "glass_press_scale"
+    private const val KEY_SHOW_FPS = "show_fps_overlay"
+    private const val KEY_FORCE_MAX_REFRESH = "force_max_refresh_rate"
+    private const val KEY_ANIMATION_SPEED = "animation_speed"
+    private const val KEY_WALLPAPER = "wallpaper_preset"
 
     private val _quality = MutableStateFlow(GlassQuality.HIGH)
     val quality: StateFlow<GlassQuality> = _quality
@@ -138,6 +160,18 @@ object GlassSettings {
 
     private val _glassPressScale = MutableStateFlow(0.94f)
     val glassPressScale: StateFlow<Float> = _glassPressScale
+
+    private val _showFpsOverlay = MutableStateFlow(false)
+    val showFpsOverlay: StateFlow<Boolean> = _showFpsOverlay
+
+    private val _forceMaxRefreshRate = MutableStateFlow(false)
+    val forceMaxRefreshRate: StateFlow<Boolean> = _forceMaxRefreshRate
+
+    private val _animationSpeed = MutableStateFlow(AnimationSpeed.FAST)
+    val animationSpeed: StateFlow<AnimationSpeed> = _animationSpeed
+
+    private val _wallpaperPreset = MutableStateFlow(WallpaperPreset.NONE)
+    val wallpaperPreset: StateFlow<WallpaperPreset> = _wallpaperPreset
 
     private val _sleepPreset = MutableStateFlow(SleepTimerPreset.OFF)
     val sleepPreset: StateFlow<SleepTimerPreset> = _sleepPreset
@@ -217,6 +251,14 @@ object GlassSettings {
         _glassSpringDamping.value = prefs.getFloat(KEY_GLASS_SPRING, 0.72f)
         _glassDragResistance.value = prefs.getFloat(KEY_GLASS_DRAG, 0.45f)
         _glassPressScale.value = prefs.getFloat(KEY_GLASS_PRESS, 0.94f)
+        _showFpsOverlay.value = prefs.getBoolean(KEY_SHOW_FPS, false)
+        _forceMaxRefreshRate.value = prefs.getBoolean(KEY_FORCE_MAX_REFRESH, false)
+        _animationSpeed.value = prefs.getString(KEY_ANIMATION_SPEED, null)
+            ?.let { runCatching { AnimationSpeed.valueOf(it) }.getOrNull() }
+            ?: AnimationSpeed.FAST
+        _wallpaperPreset.value = prefs.getString(KEY_WALLPAPER, null)
+            ?.let { runCatching { WallpaperPreset.valueOf(it) }.getOrNull() }
+            ?: WallpaperPreset.NONE
         _sleepPreset.value = prefs.getString(KEY_SLEEP_PRESET, null)
             ?.let { runCatching { SleepTimerPreset.valueOf(it) }.getOrNull() }
             ?: SleepTimerPreset.OFF
@@ -343,6 +385,26 @@ object GlassSettings {
     fun setGlassPressScale(value: Float) {
         _glassPressScale.value = value
         prefs()?.edit()?.putFloat(KEY_GLASS_PRESS, value)?.apply()
+    }
+
+    fun setShowFpsOverlay(show: Boolean) {
+        _showFpsOverlay.value = show
+        prefs()?.edit()?.putBoolean(KEY_SHOW_FPS, show)?.apply()
+    }
+
+    fun setForceMaxRefreshRate(enabled: Boolean) {
+        _forceMaxRefreshRate.value = enabled
+        prefs()?.edit()?.putBoolean(KEY_FORCE_MAX_REFRESH, enabled)?.apply()
+    }
+
+    fun setAnimationSpeed(speed: AnimationSpeed) {
+        _animationSpeed.value = speed
+        prefs()?.edit()?.putString(KEY_ANIMATION_SPEED, speed.name)?.apply()
+    }
+
+    fun setWallpaperPreset(preset: WallpaperPreset) {
+        _wallpaperPreset.value = preset
+        prefs()?.edit()?.putString(KEY_WALLPAPER, preset.name)?.apply()
     }
 
     fun resetGlassTuner() {

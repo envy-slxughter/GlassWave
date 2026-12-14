@@ -66,9 +66,3 @@ as a build artifact.
   third-party image library is required.
 - Glass effects need Android 12+ for `RenderEffect` blur and Android 13+ for the AGSL refraction
   shader; other versions automatically fall back to the reduced/off path.
-
-
-
-
-
-  Licensed under the [GNU General Public License v3.0](LICENSE).

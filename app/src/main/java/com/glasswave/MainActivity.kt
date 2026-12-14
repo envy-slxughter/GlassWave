@@ -15,7 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +26,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -32,15 +37,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -57,9 +68,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.glasswave.data.BackgroundMode
+import com.glasswave.data.AnimationSpeed
+import com.glasswave.data.GlassQuality
 import com.glasswave.data.GlassSettings
 import com.glasswave.data.SleepTimerPreset
 import com.glasswave.data.Track
+import com.glasswave.data.WallpaperPreset
 import com.glasswave.playback.AudioEffects
 import com.glasswave.playback.PlaybackActions
 import com.glasswave.playback.PlaybackConnection
@@ -71,6 +85,8 @@ import com.glasswave.ui.ResolvedPlaylist
 import com.glasswave.ui.glass.GlassPhysics
 import com.glasswave.ui.glass.LocalGlassPhysics
 import com.glasswave.ui.glass.LocalGlassQuality
+import com.glasswave.ui.glass.LocalAnimationSpeed
+import com.glasswave.ui.glass.liquidGlass
 import com.glasswave.ui.screens.EqSheet
 import com.glasswave.ui.screens.LibraryScreen
 import com.glasswave.ui.screens.MiniPlayer
@@ -88,6 +104,7 @@ import androidx.compose.ui.draw.blur
 import com.glasswave.playback.NowPlayingState
 import com.glasswave.ui.glass.SongArtwork
 import com.glasswave.ui.glass.VideoThumbnail
+import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.glasswave.ui.theme.GlassWaveTheme
 import com.glasswave.ui.theme.Accent
@@ -124,6 +141,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleViewIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Re-apply after returning from background so the mode stays active.
+        applyRefreshRateOverride(this, GlassSettings.forceMaxRefreshRate.value)
     }
 
     private fun handleViewIntent(intent: Intent?) {
@@ -164,6 +187,10 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
     val sleepPreset by GlassSettings.sleepPreset.collectAsState()
     val sleepDeadline by GlassSettings.sleepDeadline.collectAsState()
     val beatPulseEnabled by GlassSettings.experimentalBeatPulse.collectAsState()
+    val showFpsOverlay by GlassSettings.showFpsOverlay.collectAsState()
+    val forceMaxRefreshRate by GlassSettings.forceMaxRefreshRate.collectAsState()
+    val animationSpeed by GlassSettings.animationSpeed.collectAsState()
+    val wallpaperPreset by GlassSettings.wallpaperPreset.collectAsState()
     val glassRefraction by GlassSettings.glassRefractionHeight.collectAsState()
     val glassChromatic by GlassSettings.glassChromaticAmount.collectAsState()
     val glassSpring by GlassSettings.glassSpringDamping.collectAsState()
@@ -205,6 +232,12 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
     }
 
     LaunchedEffect(Unit) { ensurePermissionAndScan() }
+
+    // Refresh-rate override: highest mode for the current resolution, or cleared.
+    var maxRefreshRate by remember { mutableStateOf(0f) }
+    LaunchedEffect(forceMaxRefreshRate) {
+        maxRefreshRate = applyRefreshRateOverride(context, forceMaxRefreshRate)
+    }
 
     // Dark status-bar icons on the light theme so the clock/battery stay readable.
     val hostActivity = context as? Activity
@@ -344,7 +377,8 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
             springDampingRatio = glassSpring,
             dragResistance = glassDrag,
             pressScale = glassPress
-        )
+        ),
+        LocalAnimationSpeed provides animationSpeed
     ) {
         Box(Modifier.fillMaxSize().background(Ink)) {
             // Everything drawn into this layer is what the glass surfaces sample.
@@ -354,13 +388,21 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
                 customBgUri = customBgUri,
                 customBgIsVideo = customBgIsVideo,
                 blurCustomBg = blurCustomBg,
+                wallpaperPreset = wallpaperPreset,
                 backdrop = backdrop
             )
 
             Crossfade(
                 targetState = destination,
                 modifier = Modifier.fillMaxSize(),
-                animationSpec = tween(320),
+                animationSpec = if (animationSpeed == AnimationSpeed.RELAXED) {
+                    tween(
+                        durationMillis = 528,
+                        easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+                    )
+                } else {
+                    tween(320)
+                },
                 label = "destination"
             ) { dest ->
                 when (dest) {
@@ -428,6 +470,8 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
                         queueOpen = showQueue,
                         onOpenQueue = { showQueue = true },
                         player = controller,
+                        forceMaxRefreshRate = forceMaxRefreshRate,
+                        maxRefreshRate = maxRefreshRate,
                         videoPlayAsAudio = videoPlayAsAudio,
                         onVideoPlayAsAudioChange = { videoPlayAsAudio = it },
                         playbackSpeed = playbackSpeed,
@@ -479,7 +523,10 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
                         onBackgroundModeChange = GlassSettings::setBackgroundMode,
                         customBgUri = customBgUri,
                         customBgIsVideo = customBgIsVideo,
-                        onCustomBackgroundPicked = GlassSettings::setCustomBackground,
+                        onCustomBackgroundPicked = { uri, isVideo ->
+                            GlassSettings.setCustomBackground(uri, isVideo)
+                            GlassSettings.setWallpaperPreset(WallpaperPreset.NONE)
+                        },
                         blurCustomBg = blurCustomBg,
                         onBlurCustomBgChange = GlassSettings::setBlurCustomBg,
                         doubleTapSeek = doubleTapSeek,
@@ -615,6 +662,19 @@ private fun GlassWaveRoot(pendingOpen: MutableState<ExternalOpen?>) {
                     }
                 }
             }
+
+            if (showFpsOverlay) {
+                // Touch-passthrough: no pointer input, so it never blocks the UI below.
+                FpsOverlay(
+                    backdrop = backdrop,
+                    quality = quality,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(12.dp)
+                        .zIndex(15f)
+                )
+            }
         }
     }
 
@@ -648,6 +708,7 @@ private fun AppBackground(
     customBgUri: String?,
     customBgIsVideo: Boolean,
     blurCustomBg: Boolean,
+    wallpaperPreset: WallpaperPreset,
     backdrop: LayerBackdrop
 ) {
     val now = nowPlaying.value
@@ -675,6 +736,16 @@ private fun AppBackground(
         )
 
         when {
+            wallpaperPreset != WallpaperPreset.NONE -> {
+                // Full-bleed Shinkai wallpaper: the glass above samples it directly.
+                Image(
+                    painter = painterResource(wallpaperPreset.resId),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+
             backgroundMode == BackgroundMode.BLURRED_SONG && now.hasItem -> {
                 // Heavy blurred cover behind everything, crossfaded between tracks so the
                 // glass pills above refract the album's colours. MP4s use their frame
@@ -861,4 +932,101 @@ private fun resolveExternalMedia(
     if (mime != null) builder.setMimeType(mime)
 
     return ExternalMedia(builder.build(), isVideo)
+}
+
+/**
+ * Requests the display's highest refresh rate for the current resolution, or clears the
+ * override. Returns the chosen refresh rate (0 when disabled).
+ */
+private fun applyRefreshRateOverride(context: Context, enabled: Boolean): Float {
+    val activity = context as? Activity ?: return 0f
+    val window = activity.window
+    if (!enabled) {
+        window.attributes = window.attributes.apply {
+            preferredDisplayModeId = 0
+            preferredRefreshRate = 0f
+        }
+        return 0f
+    }
+
+    val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity.display
+    } else {
+        @Suppress("DEPRECATION")
+        window.windowManager.defaultDisplay
+    } ?: return 0f
+
+    val current = display.mode
+    val maxMode = display.supportedModes
+        .filter {
+            it.physicalWidth == current.physicalWidth &&
+                it.physicalHeight == current.physicalHeight
+        }
+        .maxByOrNull { it.refreshRate }
+        ?: return 0f
+
+    window.attributes = window.attributes.apply {
+        preferredDisplayModeId = maxMode.modeId
+        preferredRefreshRate = maxMode.refreshRate
+    }
+    return maxMode.refreshRate
+}
+
+/**
+ * Real-time frame-rate pill.
+ *
+ * Frames are measured with [withFrameNanos] and averaged over 500ms. The loop lives in a
+ * LaunchedEffect, so it is cancelled completely when the overlay leaves composition.
+ * No pointer input is attached: touches pass straight through to the UI below.
+ */
+@Composable
+private fun FpsOverlay(
+    backdrop: Backdrop,
+    quality: GlassQuality,
+    modifier: Modifier = Modifier
+) {
+    var fps by remember { mutableFloatStateOf(0f) }
+    var frameMs by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        var frames = 0
+        var windowStart = 0L
+        while (true) {
+            withFrameNanos { now ->
+                frames++
+                if (windowStart == 0L) windowStart = now
+                val elapsed = now - windowStart
+                if (elapsed >= 500_000_000L) {
+                    val seconds = elapsed / 1_000_000_000f
+                    fps = frames / seconds
+                    frameMs = 1000f / fps.coerceAtLeast(1f)
+                    frames = 0
+                    windowStart = now
+                }
+            }
+        }
+    }
+
+    val color = when {
+        fps >= 55f -> Color(0xFF4ADE80)
+        fps >= 30f -> Color(0xFFFACC15)
+        else -> Color(0xFFF87171)
+    }
+
+    Box(
+        modifier
+            .clip(CircleShape)
+            .liquidGlass(backdrop, quality, CircleShape, radius = 12.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = "%.0f FPS • %.1fms".format(fps, frameMs),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = color
+        )
+    }
 }

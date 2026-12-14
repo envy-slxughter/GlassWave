@@ -10,7 +10,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,16 +57,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.glasswave.data.BackgroundMode
+import com.glasswave.data.AnimationSpeed
 import com.glasswave.data.BeatRimMode
 import com.glasswave.data.GlassQuality
 import com.glasswave.data.GlassSettings
 import com.glasswave.data.SleepTimerPreset
+import com.glasswave.data.WallpaperPreset
 import com.glasswave.ui.glass.GlassCard
 import com.glasswave.ui.glass.GlassCircleButton
 import com.glasswave.ui.glass.GlassPillButton
@@ -388,6 +395,8 @@ private fun CustomizationScreen(
         }
     }
 
+    val wallpaper by GlassSettings.wallpaperPreset.collectAsState()
+
     Column(
         Modifier
             .fillMaxSize()
@@ -468,9 +477,75 @@ private fun CustomizationScreen(
                         },
                         selected = backgroundMode == mode,
                         enabled = true,
-                        onClick = { onBackgroundModeChange(mode) }
+                        onClick = {
+                            onBackgroundModeChange(mode)
+                            // A mode choice replaces any active wallpaper preset.
+                            GlassSettings.setWallpaperPreset(WallpaperPreset.NONE)
+                        }
                     )
                 }
+
+                Spacer(Modifier.height(14.dp))
+                Text("Wallpapers", style = MaterialTheme.typography.titleMedium, color = Mist)
+                Spacer(Modifier.height(8.dp))
+                WallpaperPreset.entries
+                    .filter { it != WallpaperPreset.NONE }
+                    .chunked(3)
+                    .forEach { row ->
+                        Row(
+                            Modifier.graphicsLayer { clip = false },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            row.forEach { preset ->
+                                val active = wallpaper == preset
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            GlassSettings.setWallpaperPreset(preset)
+                                            onBackgroundModeChange(BackgroundMode.PLAIN)
+                                        }
+                                        .padding(4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .then(
+                                                if (active) {
+                                                    Modifier.border(
+                                                        2.dp,
+                                                        Accent,
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                    ) {
+                                        Image(
+                                            painter = painterResource(preset.resId),
+                                            contentDescription = preset.label,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        preset.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) Accent else MistDim,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
 
                 if (backgroundMode == BackgroundMode.CUSTOM_MEDIA) {
                     Spacer(Modifier.height(12.dp))
@@ -682,6 +757,9 @@ private fun ExperimentalLabScreen(
     val pitchControl by GlassSettings.experimentalPitchControl.collectAsState()
     val beatPulse by GlassSettings.experimentalBeatPulse.collectAsState()
     val sleepPreset by GlassSettings.sleepPreset.collectAsState()
+    val showFps by GlassSettings.showFpsOverlay.collectAsState()
+    val forceMaxRefresh by GlassSettings.forceMaxRefreshRate.collectAsState()
+    val animationSpeed by GlassSettings.animationSpeed.collectAsState()
 
     var showPlayground by rememberSaveable { mutableStateOf(false) }
 
@@ -805,6 +883,56 @@ private fun ExperimentalLabScreen(
                     tint = MistDim
                 )
             }
+        }
+
+        GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {
+            Column {
+                Text("Animation Speed", style = MaterialTheme.typography.titleMedium, color = Mist)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Fast keeps snappy responses; Relaxed adds a slower, silkier glide and soft settle.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MistDim
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.graphicsLayer { clip = false },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimationSpeed.entries.forEach { speed ->
+                        LabPill(
+                            text = speed.label,
+                            selected = animationSpeed == speed,
+                            onClick = { GlassSettings.setAnimationSpeed(speed) },
+                            backdrop = backdrop,
+                            quality = quality,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {
+            LabSwitchRow(
+                title = "Unlock Max Refresh Rate (120Hz)",
+                subtitle = "Override Android's 90Hz media cap and request the display's highest refresh rate.",
+                checked = forceMaxRefresh,
+                onCheckedChange = GlassSettings::setForceMaxRefreshRate,
+                backdrop = backdrop,
+                quality = quality
+            )
+        }
+
+        GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {
+            LabSwitchRow(
+                title = "Show FPS Overlay",
+                subtitle = "Display real-time frame rate and frame time in the corner.",
+                checked = showFps,
+                onCheckedChange = GlassSettings::setShowFpsOverlay,
+                backdrop = backdrop,
+                quality = quality
+            )
         }
 
         GlassCard(backdrop, quality, Modifier.fillMaxWidth(), interactive = false) {

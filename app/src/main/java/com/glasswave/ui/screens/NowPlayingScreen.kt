@@ -9,12 +9,15 @@ import android.graphics.BitmapFactory
 import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
+import android.view.Surface
+import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -129,6 +132,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.glasswave.data.BackgroundMode
+import com.glasswave.data.AnimationSpeed
 import com.glasswave.data.BeatRimMode
 import com.glasswave.data.GlassQuality
 import com.glasswave.data.SleepTimerPreset
@@ -146,6 +150,7 @@ import com.glasswave.ui.glass.GlassPillButton
 import com.glasswave.ui.glass.LiquidButton
 import com.glasswave.ui.glass.LiquidGlassSwitch
 import com.glasswave.ui.glass.LiquidGlassTabBar
+import com.glasswave.ui.glass.LocalAnimationSpeed
 import com.glasswave.ui.glass.LocalGlassQuality
 import com.glasswave.ui.glass.MusicNoteGlyph
 import com.glasswave.ui.glass.RepeatGlyph
@@ -204,6 +209,8 @@ fun NowPlayingScreen(
     queueOpen: Boolean,
     onOpenQueue: () -> Unit,
     player: Player?,
+    forceMaxRefreshRate: Boolean,
+    maxRefreshRate: Float,
     playbackSpeed: Float,
     showSongSpeedControl: Boolean,
     onSpeedChange: (Float) -> Unit,
@@ -239,9 +246,14 @@ fun NowPlayingScreen(
     // Slide the sheet in with a graphicsLayer translation (no layout offset changes).
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
+    val relaxedAnimations = LocalAnimationSpeed.current == AnimationSpeed.RELAXED
     val enterOffset by animateDpAsState(
         targetValue = if (appeared) 0.dp else 26.dp,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+        animationSpec = if (relaxedAnimations) {
+            spring(dampingRatio = 0.9f, stiffness = 210f)
+        } else {
+            spring(dampingRatio = 0.85f, stiffness = 380f)
+        },
         label = "sheetEnter"
     )
     val scope = rememberCoroutineScope()
@@ -279,6 +291,8 @@ fun NowPlayingScreen(
             onExit = { isVideoFullscreen = false },
             playbackSpeed = playbackSpeed,
             onSpeedChange = onSpeedChange,
+            forceMaxRefreshRate = forceMaxRefreshRate,
+            maxRefreshRate = maxRefreshRate,
             backdrop = backdrop,
             quality = quality
         )
@@ -304,7 +318,14 @@ fun NowPlayingScreen(
             animate(
                 initialValue = swipeOffset,
                 targetValue = 2200f,
-                animationSpec = tween(durationMillis = 260)
+                animationSpec = if (relaxedAnimations) {
+                    tween(
+                        durationMillis = 429,
+                        easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
+                    )
+                } else {
+                    tween(durationMillis = 260)
+                }
             ) { value, _ -> swipeOffset = value }
             onCollapse()
         }
@@ -554,7 +575,14 @@ fun NowPlayingScreen(
                                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                             },
-                            update = { view -> view.player = player },
+                            update = { view ->
+                                view.player = player
+                                if (forceMaxRefreshRate) {
+                                    view.post {
+                                        applyVideoSurfaceRefreshRate(view, maxRefreshRate)
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1163,12 +1191,13 @@ fun QueueOverlay(
                         // The handle owns vertical drags: the list must not scroll too.
                         userScrollEnabled = !isDraggingQueueItem
                     ) {
-                        items(upcomingQueue, key = { it.uid }) { entry ->
+                        items(upcomingQueue, key = { it.uid }, contentType = { "queue" }) { entry ->
                             val dragging = draggedUid == entry.uid
                             QueueRow(
                                 entry = entry,
                                 dragging = dragging,
-                                dragOffsetY = if (dragging) dragOffsetY else 0f,
+                                // Read in the draw phase: drag deltas never recompose rows.
+                                dragOffsetY = { if (draggedUid == entry.uid) dragOffsetY else 0f },
                                 modifier = if (dragging) {
                                     Modifier.zIndex(10f)
                                 } else {
@@ -1203,7 +1232,7 @@ fun QueueOverlay(
 private fun QueueRow(
     entry: QueueEntry,
     dragging: Boolean,
-    dragOffsetY: Float,
+    dragOffsetY: () -> Float,
     onMeasured: (Float) -> Unit,
     onJump: () -> Unit,
     onRemove: () -> Unit,
@@ -1218,7 +1247,7 @@ private fun QueueRow(
             // Real measured height feeds the swap threshold.
             .onGloballyPositioned { onMeasured(it.size.height.toFloat()) }
             .graphicsLayer {
-                translationY = dragOffsetY
+                translationY = dragOffsetY()
                 if (dragging) {
                     scaleX = 1.03f
                     scaleY = 1.03f
@@ -1363,7 +1392,7 @@ private fun AddSongsPicker(
         }
         Spacer(Modifier.height(6.dp))
         LazyColumn(Modifier.heightIn(max = 300.dp)) {
-            items(filtered, key = { it.id }) { track ->
+            items(filtered, key = { it.id }, contentType = { "song" }) { track ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1455,6 +1484,8 @@ private fun VideoFullscreen(
     onExit: () -> Unit,
     playbackSpeed: Float,
     onSpeedChange: (Float) -> Unit,
+    forceMaxRefreshRate: Boolean,
+    maxRefreshRate: Float,
     backdrop: Backdrop,
     quality: GlassQuality
 ) {
@@ -1528,7 +1559,12 @@ private fun VideoFullscreen(
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
             },
-            update = { view -> view.player = player },
+            update = { view ->
+                view.player = player
+                if (forceMaxRefreshRate) {
+                    view.post { applyVideoSurfaceRefreshRate(view, maxRefreshRate) }
+                }
+            },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -2193,6 +2229,27 @@ private fun Modifier.beatRim(
     )
 }
 
+
+/**
+ * Pins the video surface to the requested refresh rate so Media3 cannot step it down to
+ * the 90Hz media cap. API 31+ supports the explicit "always change" strategy.
+ */
+private fun applyVideoSurfaceRefreshRate(view: PlayerView, refreshRate: Float) {
+    if (refreshRate <= 0f || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    val surfaceView = view.videoSurfaceView as? SurfaceView ?: return
+    val surface = surfaceView.holder.surface ?: return
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            surface.setFrameRate(
+                refreshRate,
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                Surface.CHANGE_FRAME_RATE_ALWAYS
+            )
+        } else {
+            surface.setFrameRate(refreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
+    }
+}
 
 /** Dominant colour of the cover, used by the Album Aura rim (warm-white fallback). */
 @Composable

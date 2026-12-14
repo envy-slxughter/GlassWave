@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.glasswave.data.AnimationSpeed
 import com.glasswave.data.GlassQuality
 import com.glasswave.ui.theme.GlassTheme
 import com.glasswave.ui.theme.Mist
@@ -97,6 +99,12 @@ data class GlassPhysics(
 )
 
 val LocalGlassPhysics = staticCompositionLocalOf { GlassPhysics() }
+
+/**
+ * Global motion feel. RELAXED swaps the snappy springs for a silkier, longer settle
+ * (ColorOS-style deceleration) without touching any layout.
+ */
+val LocalAnimationSpeed = compositionLocalOf { AnimationSpeed.FAST }
 
 /**
  * The optical stack for a Liquid Glass surface, in three tiers:
@@ -268,6 +276,15 @@ fun Modifier.liquidGlassInteractive(
     val physics = LocalGlassPhysics.current
     val springDamping = physics.springDampingRatio
     val dragResistance = physics.dragResistance
+    // RELAXED: lower stiffness with high damping so controls glide and cushion softly.
+    val relaxed = LocalAnimationSpeed.current == AnimationSpeed.RELAXED
+    val pressSpring = if (relaxed) spring<Float>(0.90f, 210f) else spring<Float>(0.55f, 360f)
+    val popSpring = if (relaxed) spring<Float>(0.92f, 200f) else spring<Float>(0.52f, 340f)
+    val settleSpring = if (relaxed) {
+        spring<Offset>(0.88f, 230f)
+    } else {
+        spring<Offset>(dampingRatio = springDamping, stiffness = 380f)
+    }
     val scale = remember { Animatable(1f) }
     val dragOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     var isDragging by remember { mutableStateOf(false) }
@@ -287,7 +304,7 @@ fun Modifier.liquidGlassInteractive(
                     pass = PointerEventPass.Initial
                 )
                 if (!currentEnabled) return@awaitEachGesture
-                scope.launch { scale.animateTo(physics.pressScale, spring(0.55f, 360f)) }
+                scope.launch { scale.animateTo(physics.pressScale, pressSpring) }
 
                 var total = Offset.Zero
                 var dragging = false
@@ -321,14 +338,11 @@ fun Modifier.liquidGlassInteractive(
                 val tapped = !canceled && !dragging
                 scope.launch {
                     launch {
-                        scale.animateTo(1.06f, spring(0.55f, 360f))
-                        scale.animateTo(1f, spring(0.52f, 340f))
+                        scale.animateTo(1.06f, popSpring)
+                        scale.animateTo(1f, popSpring)
                     }
                     launch {
-                        dragOffset.animateTo(
-                            Offset.Zero,
-                            spring(dampingRatio = springDamping, stiffness = 380f)
-                        )
+                        dragOffset.animateTo(Offset.Zero, settleSpring)
                     }
                 }
                 if (tapped) currentOnClick()
